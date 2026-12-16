@@ -96,12 +96,8 @@ def test_peringatan_kode_dan_biaya():
 def test_prioritas_biaya():
     sumber = {"harga": {"seragam sdit contoh a": 1000},
               "template_sebelumnya": {"seragam sdit contoh a": 2000}}
-    # Default persis 27 Nov: template sebelumnya saja.
+    # Default: Harga di Faktur pembelian dulu, template jadi cadangan.
     h = proses(contoh(), Pengaturan(), sumber)
-    a = next(b for b in h["minus"] if b.nama.endswith("Contoh A"))
-    assert a.biaya == 2000 and a.sumber_biaya == "template_sebelumnya"
-    p = Pengaturan(prioritas_biaya=("harga", "template_sebelumnya"))
-    h = proses(contoh(), p, sumber)
     a = next(b for b in h["minus"] if b.nama.endswith("Contoh A"))
     assert a.biaya == 1000 and a.sumber_biaya == "harga"
     p = Pengaturan(prioritas_biaya=("template_sebelumnya", "harga"))

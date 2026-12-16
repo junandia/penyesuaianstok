@@ -58,9 +58,9 @@ with st.sidebar:
              "Kode >30 karakter hanya diberi peringatan, tidak dipotong.")
     prioritas_label = st.radio(
         "Prioritas biaya satuan",
-        ["Template sebelumnya saja (persis hasil 27 Nov)",
+        ["Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya",
          "Template sebelumnya dulu, lalu harga faktur",
-         "Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya"])
+         "Template sebelumnya saja (persis hasil 27 Nov)"])
     prioritas = {
         "Template sebelumnya saja (persis hasil 27 Nov)":
             ("template_sebelumnya",),

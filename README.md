@@ -23,8 +23,10 @@ masuk template.
 
 Pengaturan awal mengikuti hasil 27 Nov 2026: pencocokan antar file
 memakai nama persis (varian penulisan tidak digabung), stok opname
-kosong dikeluarkan dari penyesuaian, biaya satuan dari template
-sebelumnya saja, dan kolom Unit dikosongkan. Aturan gudang tetap:
+kosong dikeluarkan dari penyesuaian, dan kolom Unit dikosongkan.
+Biaya satuan secara default diambil dari Harga di Faktur pembelian
+(kolom `Sum of Rata Rata`), dengan template sebelumnya sebagai
+cadangan bila barang tidak ada di faktur. Aturan gudang tetap:
 kode SDIT ke Gudang Kantin SD-EKRAF, selain itu ke Gudang Utama
 Karamat-EKRAF, untuk Minus maupun Plus. Barang nama bermasalah masuk
 daftar konfirmasi, ditaruh di bawah pada output, aman selama stok

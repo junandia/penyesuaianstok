@@ -44,7 +44,7 @@ class Pengaturan:
     # Kode kosong diisi nama barang persis (pola template historis).
     kode_kosong_isi_nama: bool = True
     # Urutan prioritas sumber biaya satuan, dari yang didahulukan.
-    prioritas_biaya: tuple = ("template_sebelumnya",)
+    prioritas_biaya: tuple = ("harga", "template_sebelumnya")  # default: Harga di Faktur pembelian
     kata_sd: tuple = ("SDIT", "SD ")
     kata_tk: tuple = ("TKIT", "TAUD", "TK ")
 
