@@ -637,6 +637,16 @@ def baris_template(b: Baris, selisih: float, p: Pengaturan) -> dict:
     }
 
 
+def lengkapkan_baris_template(rows: list) -> list:
+    """Lengkapi baris hasil edit tabel menjadi 15 kolom template.
+
+    Nilai per baris dipertahankan apa adanya (termasuk Keterangan
+    WARNING nama bermasalah); kolom yang tidak ada/kosong menjadi None.
+    """
+    return [{h: (r.get(h) if r.get(h) != "" else None)
+             for h in TEMPLATE_HEADERS} for r in rows]
+
+
 def tulis_template_xlsx(rows: list) -> bytes:
     """Tulis daftar dict baris_template menjadi .xlsx sheet 'Template'."""
     from openpyxl import Workbook

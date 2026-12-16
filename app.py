@@ -8,20 +8,23 @@ import streamlit as st
 from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        MODE_SATU, Pengaturan, baris_template,
                        gabung_tiga_sumber, laporan_cek, opsi_kolom_opname,
-                       gabung_sumber_biaya, parse_master, parse_mutasi, parse_opname,
+                       gabung_sumber_biaya, lengkapkan_baris_template,
+                       parse_master, parse_mutasi, parse_opname,
                        parse_sheet_query,
                        parse_stok_awal, parse_sumber_biaya, proses,
                        read_sheets_xml, sheet_kandidat, terapkan_master,
                        tulis_template_xlsx)
 
-st.set_page_config(page_title="Penyesuaian Stok v1", layout="wide")
-st.title("Penyesuaian Stok — v1")
+st.set_page_config(page_title="Penyesuaian Stok", layout="wide")
+st.title("Penyesuaian Stok")
 st.caption(
     "Aplikasi menghitung Selisih = Stok Opname − (Stok Awal + Mutasi Masuk "
     "− Mutasi Keluar) untuk semua barang sekaligus, lalu membuat file "
     "template Minus, Plus, dan gabungannya. Bisa dari file Query hasil "
     "Power Query, atau langsung dari 3 file mentah tanpa Power Query. "
-    "Semua diproses lokal di komputer ini."
+    "File diproses di tempat aplikasi ini berjalan: lokal di komputermu, "
+    "atau di server Streamlit bila dibuka dari Streamlit Cloud. "
+    "Untuk data client asli, pakai versi lokal."
 )
 
 # ------------------------------------------------------------ pengaturan
@@ -279,21 +282,18 @@ def tabel_edit(daftar, judul):
                      "Unit": r["Unit"] or "", "Kuantitas": r["Kuantitas"],
                      "Biaya Satuan": r["Biaya Satuan"], "Gudang": r["Gudang"],
                      "Tipe Penyesuaian": r["Tipe Penyesuaian"],
+                     "Keterangan": r["Keterangan"] or "",
                      "Sumber Biaya": b.sumber_biaya or "kosong",
                      "Peringatan": "; ".join(b.peringatan)})
     edited = st.data_editor(rows, use_container_width=True,
                             num_rows="dynamic",
                             disabled=["Nama Barang", "Tipe Penyesuaian",
-                                      "Sumber Biaya", "Peringatan"],
+                                      "Keterangan", "Sumber Biaya",
+                                      "Peringatan"],
                             key=judul)
-    # Kembalikan ke dict template lengkap (kolom lain kosong).
-    lengkap = []
-    for r in edited:
-        dasar = baris_template(daftar[0], -1, pengaturan) if daftar else {}
-        dasar.update({k: (v if v != "" else None) for k, v in r.items()
-                      if k in dasar})
-        lengkap.append(dasar)
-    return lengkap
+    # Kembalikan ke dict template lengkap, nilai per baris (termasuk
+    # Keterangan WARNING) dipertahankan.
+    return lengkapkan_baris_template(edited)
 
 
 rows_minus = tabel_edit(hasil["minus"], "Minus (Pengurangan)")
@@ -305,8 +305,8 @@ konfirmasi = True
 if perlu_konfirmasi:
     konfirmasi = st.checkbox(
         "Saya sudah memeriksa daftar pencocokan nama di atas dan "
-        "menyetujui barang yang dicocokkan setelah normalisasi serta "
-        "barang yang tidak ketemu pasangannya tetap ikut dihitung "
+        "menyetujui barang yang namanya berbeda penulisan atau tidak "
+        "ketemu pasangannya tetap ikut dihitung "
         "(baris yang tidak seharusnya ikut sudah saya hapus dari tabel).")
     if not konfirmasi:
         st.info("Centang konfirmasi di atas untuk mengaktifkan unduhan.")

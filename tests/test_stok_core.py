@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        MODE_SATU, TEMPLATE_HEADERS,
                        Baris, Pengaturan, baris_template,
-                       gabung_sumber_biaya, gabung_tiga_sumber, laporan_cek, normalisasi_nama,
+                       gabung_sumber_biaya, gabung_tiga_sumber, laporan_cek,
+                       lengkapkan_baris_template, normalisasi_nama,
                        opsi_kolom_opname, parse_master, parse_mutasi, parse_opname,
                        parse_sheet_query, parse_stok_awal,
                        parse_sumber_biaya, proses, terapkan_master,
@@ -264,6 +265,26 @@ def test_gabung_template_minus_plus():
     peta = gabung_sumber_biaya([minus, plus])
     assert peta["barang a"][0] == 1000  # file pertama menang
     assert peta["barang b"][0] == 2000
+
+
+def test_lengkapkan_baris_template_pertahankan_keterangan():
+    # Regresi: Keterangan WARNING per baris tidak boleh hilang/tertukar
+    # saat baris tabel hasil edit dilengkapi menjadi 15 kolom template.
+    edited = [
+        {"Nama Barang": "Barang A", "Kode": "A", "Unit": "",
+         "Kuantitas": 1, "Biaya Satuan": 1000, "Gudang": "G1",
+         "Tipe Penyesuaian": "Pengurangan", "Keterangan": ""},
+        {"Nama Barang": "Barang B", "Kode": "B", "Unit": "",
+         "Kuantitas": 2, "Biaya Satuan": 0, "Gudang": "G2",
+         "Tipe Penyesuaian": "Penambahan",
+         "Keterangan": "WARNING: nama berbeda"},
+    ]
+    lengkap = lengkapkan_baris_template(edited)
+    assert [list(r) for r in lengkap] == [TEMPLATE_HEADERS] * 2
+    assert lengkap[0]["Keterangan"] is None
+    assert lengkap[1]["Keterangan"] == "WARNING: nama berbeda"
+    assert lengkap[1]["Biaya Satuan"] == 0  # nol bukan kosong
+    assert lengkap[0]["No. Seri/Produksi Aktif"] is None
 
 
 if __name__ == "__main__":
