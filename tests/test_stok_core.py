@@ -36,7 +36,7 @@ def contoh():
 
 
 def test_rumus_dan_hitung():
-    h = proses(contoh(), Pengaturan())
+    h = proses(contoh(), Pengaturan(so_kosong_sebagai_nol=True))
     assert h["total"] == 5
     assert len(h["nol"]) == 1
     assert len(h["minus"]) == 2 and h["qty_minus"] == 5
@@ -45,7 +45,8 @@ def test_rumus_dan_hitung():
 
 def test_mode_gudang():
     # Aturan utama: kode SDIT -> Kantin SD, selain itu -> Karamat.
-    p = Pengaturan(gudang_sd="G-SD", gudang_tk="G-KARAMAT")
+    p = Pengaturan(gudang_sd="G-SD", gudang_tk="G-KARAMAT",
+                   so_kosong_sebagai_nol=True)
     assert p.mode_gudang == MODE_KODE_SDIT
     h = proses(contoh(), p)
     gudang = {b.nama: b.gudang for b in h["minus"] + h["plus"]}
@@ -54,7 +55,8 @@ def test_mode_gudang():
     assert gudang["Seragam Taud Contoh D"] == "G-KARAMAT"  # minus non-SDIT
     assert gudang["Barang Contoh E"] == "G-KARAMAT"        # selain SDIT
 
-    p = Pengaturan(mode_gudang=MODE_HISTORIS, gudang_sd="G-SD", gudang_tk="G-TK")
+    p = Pengaturan(mode_gudang=MODE_HISTORIS, gudang_sd="G-SD",
+                   gudang_tk="G-TK", so_kosong_sebagai_nol=True)
     h = proses(contoh(), p)
     gudang = {b.nama: b.gudang for b in h["minus"] + h["plus"]}
     assert gudang["Seragam SDIT Contoh A"] == "G-SD"    # minus SDIT
@@ -79,7 +81,7 @@ def test_opname_kosong_toggle():
 
 
 def test_peringatan_kode_dan_biaya():
-    h = proses(contoh(), Pengaturan())
+    h = proses(contoh(), Pengaturan(so_kosong_sebagai_nol=True))
     semua = {b.nama: " ".join(b.peringatan) for b in h["minus"] + h["plus"]}
     assert "Kode kosong" in semua["Seragam Taud Contoh D"]
     assert ">30" in semua["Barang Contoh E"]
@@ -94,7 +96,12 @@ def test_peringatan_kode_dan_biaya():
 def test_prioritas_biaya():
     sumber = {"harga": {"seragam sdit contoh a": 1000},
               "template_sebelumnya": {"seragam sdit contoh a": 2000}}
+    # Default persis 27 Nov: template sebelumnya saja.
     h = proses(contoh(), Pengaturan(), sumber)
+    a = next(b for b in h["minus"] if b.nama.endswith("Contoh A"))
+    assert a.biaya == 2000 and a.sumber_biaya == "template_sebelumnya"
+    p = Pengaturan(prioritas_biaya=("harga", "template_sebelumnya"))
+    h = proses(contoh(), p, sumber)
     a = next(b for b in h["minus"] if b.nama.endswith("Contoh A"))
     assert a.biaya == 1000 and a.sumber_biaya == "harga"
     p = Pengaturan(prioritas_biaya=("template_sebelumnya", "harga"))
@@ -190,25 +197,27 @@ def test_normalisasi_dan_tiga_file():
     a = parse_stok_awal(stok)
     assert len(a) == 2  # kategori Makanan terfilter
     m = parse_mutasi(mutasi)
-    assert m[normalisasi_nama("Seragam SDIT Contoh A")]["masuk"] == 2
+    assert m["Seragam SDIT Contoh A"]["masuk"] == 2
     opsi = opsi_kolom_opname(so)
     assert len(opsi) == 2
     o = parse_opname(so, opsi[-1][0], opsi[-1][1])
     baris, laporan = gabung_tiga_sumber(a, m, o)
     h = proses(baris, Pengaturan())
-    # A: 8-(10+2-1)=-3 minus; Kerudung M cocok setelah normalisasi: +5;
-    # Hanya Opname: +2 dan masuk laporan tidak ketemu di stok awal.
+    # A: 8-(10+2-1)=-3 minus; nama persis: Kerudung M (stok awal, opname
+    # kosong) dikeluarkan, Kerudung - M (opname) +5; Hanya Opname +2.
     assert h["qty_minus"] == 3 and h["qty_plus"] == 7
+    assert len(h["dilewati"]) == 1
     masalah = {x["nama"]: " ".join(x["masalah"]) for x in laporan}
-    assert "normalisasi" in masalah["Seragam TKIT Kerudung M"]
+    assert "tidak digabung" in masalah["Seragam TKIT Kerudung - M"]
     assert "tidak ada di stok awal" in masalah["Seragam SDIT Hanya Opname"]
     # Stok opname terisi -> Warning, barisnya di bawah pada output,
     # dan Keterangan template berisi warning.
     status = {x["nama"]: x["status"] for x in laporan}
-    assert status["Seragam TKIT Kerudung M"] == "Warning"
+    assert status["Seragam TKIT Kerudung - M"] == "Warning"
+    assert status["Seragam TKIT Kerudung M"] == "Aman"
     assert h["plus"][-1].nama_perlu_perhatian
     kerudung = next(b for b in h["plus"]
-                    if b.nama == "Seragam TKIT Kerudung M")
+                    if b.nama == "Seragam TKIT Kerudung - M")
     assert "WARNING" in baris_template(kerudung, 5, Pengaturan())["Keterangan"]
     # Nama bermasalah tetapi stok opname kosong -> Aman, tanpa warning.
     aman = Baris("Seragam SDIT Contoh Aman", "KODE-AMAN", 2, 0, 0, None)
@@ -232,7 +241,7 @@ def test_master_pemetaan_kode():
              Baris("Seragam TKIT Kerudung - M", "", 0, 0, 0, 1),
              Baris("Barang Tidak Ada", "X", 0, 0, 0, 1)]
     laporan = terapkan_master(baris, master)
-    assert baris[0].kode == "KODE-ACC-A" and baris[0].unit == "pcs"
+    assert baris[0].kode == "KODE-ACC-A" and baris[0].unit == ""
     assert baris[1].kode == "100014"  # cocok setelah normalisasi nama
     status = {x["nama"]: x["status"] for x in laporan}
     assert status["Barang Tidak Ada"] == "Tidak ketemu di master"

@@ -34,17 +34,17 @@ MODE_SATU = "satu"           # Semua ke satu gudang pilihan
 
 @dataclass
 class Pengaturan:
-    mode_gudang: str = MODE_KODE_SDIT
+    mode_gudang: str = MODE_KODE_SDIT  # aturan gudang tetap
     gudang_sd: str = "Gudang Kantin SD-EKRAF"
     gudang_tk: str = "Gudang Utama Karamat-EKRAF"  # gudang selain SDIT
     gudang_satu: str = "Gudang Kantin SD-EKRAF"
-    # Stok opname kosong: True = perlakukan 0 (perilaku query saat ini),
-    # False = baris dikeluarkan dari penyesuaian (dianggap belum dihitung).
-    so_kosong_sebagai_nol: bool = True
+    # Stok opname kosong: False = baris dikeluarkan dari penyesuaian
+    # (persis hasil 27 Nov 2026). True = perlakukan sebagai 0.
+    so_kosong_sebagai_nol: bool = False
     # Kode kosong diisi nama barang persis (pola template historis).
     kode_kosong_isi_nama: bool = True
     # Urutan prioritas sumber biaya satuan, dari yang didahulukan.
-    prioritas_biaya: tuple = ("harga", "template_sebelumnya")
+    prioritas_biaya: tuple = ("template_sebelumnya",)
     kata_sd: tuple = ("SDIT", "SD ")
     kata_tk: tuple = ("TKIT", "TAUD", "TK ")
 
@@ -324,7 +324,9 @@ def _kolom(header, *kata):
 
 
 def _tambah(peta, nama, kode, **nilai):
-    kunci = normalisasi_nama(nama)
+    # Pencocokan antar sumber memakai nama persis (persis hasil 27 Nov):
+    # varian penulisan tidak digabung, hanya dilaporkan untuk konfirmasi.
+    kunci = nama.strip()
     if not kunci:
         return
     entri = peta.setdefault(kunci, dict(nama=nama, varian={nama}, kode=""))
@@ -437,7 +439,7 @@ def parse_opname(sheets: dict, sheet: str, kolom_so: int) -> dict:
             continue
         if so is None and not kode:
             continue  # baris label/pemisah, bukan barang
-        kunci = normalisasi_nama(nama)
+        kunci = nama.strip()
         entri = peta.setdefault(kunci, dict(nama=nama, varian={nama},
                                             kode=kode, so=None))
         entri["varian"].add(nama)
@@ -449,15 +451,17 @@ def parse_opname(sheets: dict, sheet: str, kolom_so: int) -> dict:
 
 
 def gabung_tiga_sumber(stok_awal: dict, mutasi: dict, opname: dict):
-    """Gabungkan tiga sumber berdasarkan nama ternormalisasi.
+    """Gabungkan tiga sumber berdasarkan nama persis.
 
-    Mengembalikan (daftar Baris, laporan pencocokan). Laporan memuat
-    barang yang penulisannya berbeda antar sumber (cocok setelah
-    normalisasi) dan barang yang tidak ketemu pasangannya di stok awal
-    atau opname; keduanya perlu konfirmasi manusia sebelum hasil dipakai.
-    Nama/kode tampilan diambil dari stok awal (ekspor Accurate) bila ada,
-    lalu mutasi, lalu opname (data client).
+    Varian penulisan tidak digabung (persis hasil 27 Nov 2026); barang
+    yang penulisannya berbeda antar sumber dan yang tidak ketemu
+    pasangannya masuk laporan konfirmasi. Nama/kode tampilan diambil
+    dari stok awal (ekspor Accurate) bila ada, lalu mutasi, lalu opname.
     """
+    grup_normal = {}
+    for sumber in (stok_awal, mutasi, opname):
+        for kunci in sumber:
+            grup_normal.setdefault(normalisasi_nama(kunci), set()).add(kunci)
     baris_list, laporan = [], []
     for kunci in sorted(set(stok_awal) | set(mutasi) | set(opname)):
         a, m, o = stok_awal.get(kunci), mutasi.get(kunci), opname.get(kunci)
@@ -477,9 +481,9 @@ def gabung_tiga_sumber(stok_awal: dict, mutasi: dict, opname: dict):
                 varian[label] = sorted(e["varian"])
         semua_varian = sorted(set().union(*varian.values())) if varian else []
         masalah = []
-        if len(semua_varian) > 1:
+        if len(grup_normal.get(normalisasi_nama(kunci), set())) > 1:
             masalah.append("Penulisan nama berbeda antar sumber, "
-                           "dicocokkan setelah normalisasi")
+                           "tidak digabung (nama persis)")
         if o and not a:
             masalah.append("Ada di opname, tidak ada di stok awal")
         if a and not o:
@@ -615,7 +619,7 @@ def baris_template(b: Baris, selisih: float, p: Pengaturan) -> dict:
     return {
         "Nama Barang": b.nama,
         "Kode": kode,
-        "Unit": b.unit or None,
+        "Unit": None,  # kosong, persis template 27 Nov
         "Kuantitas": int(qty) if float(qty).is_integer() else qty,
         "Biaya Satuan": (int(b.biaya) if b.biaya is not None
                          and float(b.biaya).is_integer() else b.biaya),
@@ -735,8 +739,8 @@ def terapkan_master(baris_list: list, master: dict) -> list:
             laporan.append(dict(nama=b.nama, kode_client=b.kode,
                                 kode_accurate="", status="Tidak ketemu di master"))
             continue
-        if entri["satuan"] and not b.unit:
-            b.unit = entri["satuan"]
+        # Unit sengaja tidak diisi dari master: template hasil 27 Nov
+        # kolom Unit-nya kosong semua.
         if entri["kode"] and entri["kode"] != b.kode:
             laporan.append(dict(nama=b.nama, kode_client=b.kode,
                                 kode_accurate=entri["kode"],

@@ -32,15 +32,14 @@ with st.sidebar:
     mode_label = st.radio(
         "Alokasi gudang",
         ["Kode SDIT ke Kantin SD, selain itu ke Karamat",
-         "Ikuti pola template historis", "Berdasarkan jenjang nama",
-         "Satu gudang pilihan"],
-        help="Aturan utama: kode barang mengandung SDIT masuk Gudang "
-             "Kantin SD-EKRAF, selain itu masuk Gudang Utama "
-             "Karamat-EKRAF, untuk Minus maupun Plus. Mode lain hanya "
-             "untuk perbandingan. Per baris masih bisa diedit di tabel "
-             "hasil.")
-    mode = {"Kode SDIT ke Kantin SD, selain itu ke Karamat": MODE_KODE_SDIT,
-            "Ikuti pola template historis": MODE_HISTORIS,
+         "Ikuti pola hasil 27 Nov (Minus ikut jenjang, Plus semua ke SD)",
+         "Berdasarkan jenjang nama", "Satu gudang pilihan"],
+        help="Aturan gudang tetap: kode barang mengandung SDIT masuk "
+             "Gudang Kantin SD-EKRAF, selain itu masuk Gudang Utama "
+             "Karamat-EKRAF, untuk Minus maupun Plus. Per baris masih "
+             "bisa diedit di tabel hasil.")
+    mode = {"Ikuti pola hasil 27 Nov (Minus ikut jenjang, Plus semua ke SD)": MODE_HISTORIS,
+            "Kode SDIT ke Kantin SD, selain itu ke Karamat": MODE_KODE_SDIT,
             "Berdasarkan jenjang nama": MODE_JENJANG,
             "Satu gudang pilihan": MODE_SATU}[mode_label]
     gudang_sd = st.text_input("Gudang untuk kode SDIT",
@@ -49,9 +48,9 @@ with st.sidebar:
                               "Gudang Utama Karamat-EKRAF")
     gudang_satu = st.text_input("Nama satu gudang pilihan", gudang_sd)
     so_nol = st.toggle(
-        "Stok opname kosong diperlakukan sebagai 0", value=True,
-        help="Perilaku query saat ini. Matikan bila kosong berarti barang "
-             "belum dihitung: barisnya dikeluarkan dan dilaporkan.")
+        "Stok opname kosong diperlakukan sebagai 0", value=False,
+        help="Persis hasil 27 Nov: opname kosong dikeluarkan dari "
+             "penyesuaian. Nyalakan bila kosong berarti stok fisik 0.")
     kode_isi_nama = st.toggle(
         "Kode kosong diisi nama barang", value=True,
         help="Kode dari client bisa berbeda dengan kode di Accurate, "
@@ -59,11 +58,17 @@ with st.sidebar:
              "Kode >30 karakter hanya diberi peringatan, tidak dipotong.")
     prioritas_label = st.radio(
         "Prioritas biaya satuan",
-        ["Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya",
-         "Template sebelumnya dulu, lalu harga faktur"])
-    prioritas = (("harga", "template_sebelumnya")
-                 if prioritas_label.startswith("Harga")
-                 else ("template_sebelumnya", "harga"))
+        ["Template sebelumnya saja (persis hasil 27 Nov)",
+         "Template sebelumnya dulu, lalu harga faktur",
+         "Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya"])
+    prioritas = {
+        "Template sebelumnya saja (persis hasil 27 Nov)":
+            ("template_sebelumnya",),
+        "Template sebelumnya dulu, lalu harga faktur":
+            ("template_sebelumnya", "harga"),
+        "Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya":
+            ("harga", "template_sebelumnya"),
+    }[prioritas_label]
     gabungan = st.toggle("Juga buat file gabungan Minus+Plus", value=True)
 
 pengaturan = Pengaturan(mode_gudang=mode, gudang_sd=gudang_sd,
@@ -84,11 +89,11 @@ perlu_konfirmasi = False
 if sumber_data.startswith("Mentahan"):
     st.subheader("1. Mentahan Yang Di Upload")
     st.caption(
-        "Pencocokan antar file memakai nama yang dinormalisasi "
-        "(huruf besar/kecil, spasi ganda, dan tanda hubung vs spasi "
-        "diabaikan). Barang yang penulisannya berbeda atau tidak ketemu "
-        "pasangannya ditampilkan untuk kamu konfirmasi, tidak digabung "
-        "diam-diam.")
+        "Pencocokan antar file memakai nama persis, persis hasil 27 Nov. "
+        "Barang yang penulisannya berbeda atau tidak ketemu pasangannya "
+        "tidak digabung; ditampilkan di daftar konfirmasi, ditaruh di "
+        "bawah pada output, aman selama stok opname-nya kosong atau 0 "
+        "dan warning bila terisi lebih dari 0.")
     kategori = st.text_input("Filter kategori barang", kategori,
                              help="Kosongkan untuk semua kategori.")
     c1, c2, c3 = st.columns(3)

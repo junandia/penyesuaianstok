@@ -21,10 +21,15 @@ masuk template.
 3. **Hasil** — ringkasan, tabel Minus/Plus yang bisa diedit, unduhan
    template dan laporan pengecekan.
 
-Nama yang berbeda penulisan antar file dicocokkan setelah normalisasi
-dan ditampilkan di daftar konfirmasi. Baris nama bermasalah ditaruh di
-bawah pada output; aman selama stok opname-nya kosong atau 0, warning
-bila terisi lebih dari 0.
+Pengaturan awal mengikuti hasil 27 Nov 2026: pencocokan antar file
+memakai nama persis (varian penulisan tidak digabung), stok opname
+kosong dikeluarkan dari penyesuaian, biaya satuan dari template
+sebelumnya saja, dan kolom Unit dikosongkan. Aturan gudang tetap:
+kode SDIT ke Gudang Kantin SD-EKRAF, selain itu ke Gudang Utama
+Karamat-EKRAF, untuk Minus maupun Plus. Barang nama bermasalah masuk
+daftar konfirmasi, ditaruh di bawah pada output, aman selama stok
+opname-nya kosong atau 0, warning bila terisi lebih dari 0. Semua
+pengaturan ini bisa diubah di sidebar.
 
 ## Menjalankan lokal (Windows)
 
