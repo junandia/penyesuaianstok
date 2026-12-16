@@ -8,7 +8,8 @@ import streamlit as st
 from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        MODE_SATU, Pengaturan, baris_template,
                        gabung_tiga_sumber, laporan_cek, opsi_kolom_opname,
-                       parse_master, parse_mutasi, parse_opname, parse_sheet_query,
+                       gabung_sumber_biaya, parse_master, parse_mutasi, parse_opname,
+                       parse_sheet_query,
                        parse_stok_awal, parse_sumber_biaya, proses,
                        read_sheets_xml, sheet_kandidat, terapkan_master,
                        tulis_template_xlsx)
@@ -177,7 +178,9 @@ file_referensi = col3.file_uploader(
     "(Opsional) Kuantitas barang per gudang — referensi pengecekan",
     type=["xlsx"])
 file_template_lama = col4.file_uploader(
-    "(Opsional) Template penyesuaian periode sebelumnya", type=["xlsx"])
+    "(Opsional) Template penyesuaian periode sebelumnya "
+    "(boleh Minus + Plus sekaligus)",
+    type=["xlsx"], accept_multiple_files=True)
 
 if file_master:
     try:
@@ -229,8 +232,8 @@ if file_harga:
     sumber_biaya["harga"] = parse_sumber_biaya(
         read_sheets_xml(file_harga.getvalue()))
 if file_template_lama:
-    sumber_biaya["template_sebelumnya"] = parse_sumber_biaya(
-        read_sheets_xml(file_template_lama.getvalue()))
+    sumber_biaya["template_sebelumnya"] = gabung_sumber_biaya(
+        [read_sheets_xml(f.getvalue()) for f in file_template_lama])
 
 hasil = proses(baris_list, pengaturan, sumber_biaya)
 

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        MODE_SATU, TEMPLATE_HEADERS,
                        Baris, Pengaturan, baris_template,
-                       gabung_tiga_sumber, laporan_cek, normalisasi_nama,
+                       gabung_sumber_biaya, gabung_tiga_sumber, laporan_cek, normalisasi_nama,
                        opsi_kolom_opname, parse_master, parse_mutasi, parse_opname,
                        parse_sheet_query, parse_stok_awal,
                        parse_sumber_biaya, proses, terapkan_master,
@@ -248,6 +248,17 @@ def test_biaya_pivot_rata_rata():
     }
     peta = parse_sumber_biaya(sheets)
     assert peta["seragam sdit contoh a"][0] == 50000  # Sum of Rata Rata
+
+
+def test_gabung_template_minus_plus():
+    minus = {"Template": [(1, ["Nama Barang", "Biaya Satuan"]),
+                          (2, ["Barang A", "1000"])]}
+    plus = {"Template": [(1, ["Nama Barang", "Biaya Satuan"]),
+                         (2, ["Barang B", "2000"]),
+                         (3, ["Barang A", "9999"])]}
+    peta = gabung_sumber_biaya([minus, plus])
+    assert peta["barang a"][0] == 1000  # file pertama menang
+    assert peta["barang b"][0] == 2000
 
 
 if __name__ == "__main__":

@@ -292,6 +292,17 @@ def parse_sumber_biaya(sheets: dict) -> dict:
     return peta
 
 
+def gabung_sumber_biaya(daftar_sheets: list) -> dict:
+    """Gabungkan beberapa file sumber biaya (mis. template Minus dan
+    Plus periode sebelumnya) menjadi satu peta. File pertama menang
+    bila nama yang sama muncul di lebih dari satu file."""
+    peta = {}
+    for sheets in daftar_sheets:
+        for kunci, nilai in parse_sumber_biaya(sheets).items():
+            peta.setdefault(kunci, nilai)
+    return peta
+
+
 def _sel(vals, i):
     return vals[i] if i is not None and i < len(vals) else ""
 

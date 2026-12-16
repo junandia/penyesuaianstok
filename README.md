@@ -15,7 +15,9 @@ masuk template.
 2. **Master Data dan Harga** — daftar barang dan jasa (pemetaan kode
    client ke kode Accurate dan satuan), harga faktur pembelian
    (biaya satuan dari kolom `Sum of Rata Rata`), kuantitas per gudang
-   sebagai referensi pengecekan.
+   sebagai referensi pengecekan, dan template periode sebelumnya
+   (Minus dan Plus boleh di-upload sekaligus) sebagai cadangan biaya
+   satuan untuk barang yang tidak ada di faktur pembelian.
 3. **Hasil** — ringkasan, tabel Minus/Plus yang bisa diedit, unduhan
    template dan laporan pengecekan.
 
