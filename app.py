@@ -1,0 +1,327 @@
+"""Aplikasi Streamlit v1: Penyesuaian Stok dari file Query.
+
+Jalankan lokal:  streamlit run app.py
+Semua file diproses di komputer sendiri, tidak dikirim ke mana pun.
+"""
+import streamlit as st
+
+from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
+                       MODE_SATU, Pengaturan, baris_template,
+                       gabung_tiga_sumber, laporan_cek, opsi_kolom_opname,
+                       parse_master, parse_mutasi, parse_opname, parse_sheet_query,
+                       parse_stok_awal, parse_sumber_biaya, proses,
+                       read_sheets_xml, sheet_kandidat, terapkan_master,
+                       tulis_template_xlsx)
+
+st.set_page_config(page_title="Penyesuaian Stok v1", layout="wide")
+st.title("Penyesuaian Stok — v1")
+st.caption(
+    "Aplikasi menghitung Selisih = Stok Opname − (Stok Awal + Mutasi Masuk "
+    "− Mutasi Keluar) untuk semua barang sekaligus, lalu membuat file "
+    "template Minus, Plus, dan gabungannya. Bisa dari file Query hasil "
+    "Power Query, atau langsung dari 3 file mentah tanpa Power Query. "
+    "Semua diproses lokal di komputer ini."
+)
+
+# ------------------------------------------------------------ pengaturan
+with st.sidebar:
+    st.header("Pengaturan (cek dulu!)")
+    st.caption("Nilai awal mengikuti keputusan pemilik proses. "
+               "Tetap periksa sebelum mengunduh hasil.")
+    mode_label = st.radio(
+        "Alokasi gudang",
+        ["Kode SDIT ke Kantin SD, selain itu ke Karamat",
+         "Ikuti pola template historis", "Berdasarkan jenjang nama",
+         "Satu gudang pilihan"],
+        help="Aturan utama: kode barang mengandung SDIT masuk Gudang "
+             "Kantin SD-EKRAF, selain itu masuk Gudang Utama "
+             "Karamat-EKRAF, untuk Minus maupun Plus. Mode lain hanya "
+             "untuk perbandingan. Per baris masih bisa diedit di tabel "
+             "hasil.")
+    mode = {"Kode SDIT ke Kantin SD, selain itu ke Karamat": MODE_KODE_SDIT,
+            "Ikuti pola template historis": MODE_HISTORIS,
+            "Berdasarkan jenjang nama": MODE_JENJANG,
+            "Satu gudang pilihan": MODE_SATU}[mode_label]
+    gudang_sd = st.text_input("Gudang untuk kode SDIT",
+                              "Gudang Kantin SD-EKRAF")
+    gudang_tk = st.text_input("Gudang untuk selain SDIT",
+                              "Gudang Utama Karamat-EKRAF")
+    gudang_satu = st.text_input("Nama satu gudang pilihan", gudang_sd)
+    so_nol = st.toggle(
+        "Stok opname kosong diperlakukan sebagai 0", value=True,
+        help="Perilaku query saat ini. Matikan bila kosong berarti barang "
+             "belum dihitung: barisnya dikeluarkan dan dilaporkan.")
+    kode_isi_nama = st.toggle(
+        "Kode kosong diisi nama barang", value=True,
+        help="Kode dari client bisa berbeda dengan kode di Accurate, "
+             "jadi periksa kolom Kode di tabel hasil dan edit bila perlu. "
+             "Kode >30 karakter hanya diberi peringatan, tidak dipotong.")
+    prioritas_label = st.radio(
+        "Prioritas biaya satuan",
+        ["Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya",
+         "Template sebelumnya dulu, lalu harga faktur"])
+    prioritas = (("harga", "template_sebelumnya")
+                 if prioritas_label.startswith("Harga")
+                 else ("template_sebelumnya", "harga"))
+    gabungan = st.toggle("Juga buat file gabungan Minus+Plus", value=True)
+
+pengaturan = Pengaturan(mode_gudang=mode, gudang_sd=gudang_sd,
+                        gudang_tk=gudang_tk, gudang_satu=gudang_satu,
+                        so_kosong_sebagai_nol=so_nol,
+                        kode_kosong_isi_nama=kode_isi_nama,
+                        prioritas_biaya=prioritas)
+
+# ---------------------------------------------------------------- upload
+sumber_data = st.radio(
+    "Sumber data",
+    ["Mentahan Yang Di Upload (3 file)", "powerQuery (cara lama)"],
+    horizontal=True)
+kategori = "Seragam"
+laporan_pencocokan = []
+perlu_konfirmasi = False
+
+if sumber_data.startswith("Mentahan"):
+    st.subheader("1. Mentahan Yang Di Upload")
+    st.caption(
+        "Pencocokan antar file memakai nama yang dinormalisasi "
+        "(huruf besar/kecil, spasi ganda, dan tanda hubung vs spasi "
+        "diabaikan). Barang yang penulisannya berbeda atau tidak ketemu "
+        "pasangannya ditampilkan untuk kamu konfirmasi, tidak digabung "
+        "diam-diam.")
+    kategori = st.text_input("Filter kategori barang", kategori,
+                             help="Kosongkan untuk semua kategori.")
+    c1, c2, c3 = st.columns(3)
+    file_stok = c1.file_uploader("1. Kuantitas barang per gudang (stok awal)",
+                                 type=["xlsx"])
+    file_mutasi = c2.file_uploader("2. Mutasi per gudang", type=["xlsx"])
+    file_so = c3.file_uploader("3. Hasil stok opname", type=["xlsx"])
+    if not (file_stok and file_mutasi and file_so):
+        st.info("Upload ketiga file mentah untuk mulai.")
+        st.stop()
+    try:
+        stok_awal = parse_stok_awal(
+            read_sheets_xml(file_stok.getvalue()), kategori)
+        mutasi = parse_mutasi(
+            read_sheets_xml(file_mutasi.getvalue()), kategori)
+        sheets_so = read_sheets_xml(file_so.getvalue())
+        opsi = opsi_kolom_opname(sheets_so)
+        if not opsi:
+            raise ValueError("Tidak ada kolom Hasil Stok Opname di file SO.")
+        label_so = st.selectbox(
+            "Kolom hasil opname yang dipakai",
+            [o[2] for o in opsi], index=len(opsi) - 1)
+        sheet_so, kolom_so, _ = opsi[[o[2] for o in opsi].index(label_so)]
+        opname = parse_opname(sheets_so, sheet_so, kolom_so)
+    except Exception as e:
+        st.error(f"File mentah tidak bisa diproses: {e}")
+        st.stop()
+    baris_list, laporan_pencocokan = gabung_tiga_sumber(
+        stok_awal, mutasi, opname)
+    if laporan_pencocokan:
+        perlu_konfirmasi = True
+        st.warning(
+            f"{len(laporan_pencocokan)} barang perlu konfirmasi "
+            "pencocokan nama (yang Aman di atas, yang Warning di bawah; "
+            "aman selama stok opname-nya kosong atau 0, warning bila "
+            "terisi lebih dari 0). "
+            "Periksa daftarnya, hapus baris yang tidak "
+            "seharusnya ikut di tabel Minus/Plus bila perlu, lalu centang "
+            "konfirmasi di bawah sebelum mengunduh.")
+        st.dataframe(
+            [{"Status": x["status"],
+              "Barang": x["nama"],
+              "Stok Opname": x["stok_opname"],
+              "Masalah": "; ".join(x["masalah"]),
+              "Penulisan di tiap sumber": " | ".join(
+                  f"{sumber}: {', '.join(nama)}"
+                  for sumber, nama in x["varian"].items())}
+             for x in laporan_pencocokan],
+            use_container_width=True)
+else:
+    st.subheader("powerQuery (cara lama)")
+    file_query = st.file_uploader("File Query Stok Opname (.xlsx)",
+                                  type=["xlsx"])
+    if not file_query:
+        st.info("Upload file Query untuk mulai.")
+        st.stop()
+    try:
+        sheets = read_sheets_xml(file_query.getvalue())
+    except Exception as e:  # file rusak / bukan xlsx
+        st.error(f"File Query tidak bisa dibaca: {e}")
+        st.stop()
+    kandidat = sheet_kandidat(sheets)
+    if not kandidat:
+        st.error("Tidak ada sheet yang headernya cocok pola hasil query "
+                 "(Nama Barang, Mutasi Masuk, Mutasi Keluar, Stok Opname). "
+                 f"Sheet di file ini: {', '.join(sheets)}")
+        st.stop()
+    nama_sheet = st.selectbox(
+        "Sheet hasil query yang dipakai", kandidat,
+        help="Sheet3 adalah sheet hasil yang tervalidasi pada file "
+             "historis. Sheet lain biasanya sisa periode lama.")
+    baris_list = parse_sheet_query(sheets[nama_sheet])
+
+st.subheader("2. Master Data dan Harga")
+st.caption(
+    "Master dipakai memetakan kode client ke kode Accurate dan mengisi "
+    "satuan. Harga faktur mengisi Biaya Satuan dari kolom "
+    "Sum of Rata Rata. Kuantitas per gudang dipakai sebagai referensi "
+    "pengecekan akhir.")
+col1, col2 = st.columns(2)
+file_master = col1.file_uploader(
+    "Daftar barang dan jasa (master Accurate)", type=["xlsx"])
+file_harga = col2.file_uploader(
+    "Harga di Faktur pembelian", type=["xlsx"])
+col3, col4 = st.columns(2)
+file_referensi = col3.file_uploader(
+    "(Opsional) Kuantitas barang per gudang — referensi pengecekan",
+    type=["xlsx"])
+file_template_lama = col4.file_uploader(
+    "(Opsional) Template penyesuaian periode sebelumnya", type=["xlsx"])
+
+if file_master:
+    try:
+        master = parse_master(read_sheets_xml(file_master.getvalue()))
+        laporan_master = terapkan_master(baris_list, master)
+    except Exception as e:
+        st.error(f"File master tidak bisa diproses: {e}")
+        st.stop()
+    if laporan_master:
+        with st.expander(
+                f"Pemetaan kode ke master Accurate "
+                f"({len(laporan_master)} barang perlu dilihat)"):
+            st.dataframe(
+                [{"Barang": x["nama"], "Kode client": x["kode_client"],
+                  "Kode Accurate": x["kode_accurate"],
+                  "Status": x["status"]} for x in laporan_master],
+                use_container_width=True)
+    else:
+        st.success("Semua kode barang cocok dengan master Accurate.")
+
+if file_referensi:
+    try:
+        referensi = parse_stok_awal(
+            read_sheets_xml(file_referensi.getvalue()), kategori)
+    except Exception as e:
+        st.error(f"File referensi tidak bisa diproses: {e}")
+        st.stop()
+    from stok_core import normalisasi_nama
+    beda = []
+    for b in baris_list:
+        ref = referensi.get(normalisasi_nama(b.nama))
+        if ref is None or b.stok_opname is None:
+            continue
+        if ref["qty"] != b.stok_opname:
+            beda.append({"Barang": b.nama,
+                         "Stok referensi": ref["qty"],
+                         "Hasil opname": b.stok_opname})
+    if beda:
+        with st.expander(
+                f"Pengecekan referensi: {len(beda)} barang stoknya "
+                "berbeda dengan hasil opname"):
+            st.dataframe(beda, use_container_width=True)
+    else:
+        st.success("Stok referensi cocok dengan hasil opname untuk "
+                   "semua barang yang ketemu pasangannya.")
+
+sumber_biaya = {}
+if file_harga:
+    sumber_biaya["harga"] = parse_sumber_biaya(
+        read_sheets_xml(file_harga.getvalue()))
+if file_template_lama:
+    sumber_biaya["template_sebelumnya"] = parse_sumber_biaya(
+        read_sheets_xml(file_template_lama.getvalue()))
+
+hasil = proses(baris_list, pengaturan, sumber_biaya)
+
+# --------------------------------------------------------------- ringkasan
+st.subheader("3. Hasil")
+c = st.columns(5)
+c[0].metric("Total barang", hasil["total"])
+c[1].metric("Selisih 0", len(hasil["nol"]))
+c[2].metric("Minus", f"{len(hasil['minus'])} barang",
+            f"{hasil['qty_minus']:g} pcs")
+c[3].metric("Plus", f"{len(hasil['plus'])} barang",
+            f"{hasil['qty_plus']:g} pcs")
+c[4].metric("Dilewati", len(hasil["dilewati"]))
+
+if hasil["nama_mirip"]:
+    st.warning("Nama mirip terdeteksi (beda spasi/huruf besar). "
+               "Tidak digabung otomatis — periksa sendiri:")
+    for grup in hasil["nama_mirip"]:
+        st.write("- " + "  vs  ".join(f"`{x}`" for x in grup))
+
+peringatan = [(b.nama, "; ".join(b.peringatan))
+              for b in hasil["minus"] + hasil["plus"] + hasil["dilewati"]
+              if b.peringatan]
+if peringatan:
+    with st.expander(f"Peringatan ({len(peringatan)} baris)"):
+        st.dataframe([{"Barang": n, "Peringatan": p} for n, p in peringatan],
+                     use_container_width=True)
+
+
+def tabel_edit(daftar, judul):
+    """Tabel yang bisa diedit (gudang, biaya, kode, kuantitas)."""
+    st.subheader(judul)
+    rows = []
+    for b in daftar:
+        sel = b.selisih(pengaturan.so_kosong_sebagai_nol)
+        r = baris_template(b, sel, pengaturan)
+        rows.append({"Nama Barang": r["Nama Barang"], "Kode": r["Kode"],
+                     "Unit": r["Unit"] or "", "Kuantitas": r["Kuantitas"],
+                     "Biaya Satuan": r["Biaya Satuan"], "Gudang": r["Gudang"],
+                     "Tipe Penyesuaian": r["Tipe Penyesuaian"],
+                     "Sumber Biaya": b.sumber_biaya or "kosong",
+                     "Peringatan": "; ".join(b.peringatan)})
+    edited = st.data_editor(rows, use_container_width=True,
+                            num_rows="dynamic",
+                            disabled=["Nama Barang", "Tipe Penyesuaian",
+                                      "Sumber Biaya", "Peringatan"],
+                            key=judul)
+    # Kembalikan ke dict template lengkap (kolom lain kosong).
+    lengkap = []
+    for r in edited:
+        dasar = baris_template(daftar[0], -1, pengaturan) if daftar else {}
+        dasar.update({k: (v if v != "" else None) for k, v in r.items()
+                      if k in dasar})
+        lengkap.append(dasar)
+    return lengkap
+
+
+rows_minus = tabel_edit(hasil["minus"], "Minus (Pengurangan)")
+rows_plus = tabel_edit(hasil["plus"], "Plus (Penambahan)")
+
+# ---------------------------------------------------------------- unduhan
+st.subheader("Unduh hasil")
+konfirmasi = True
+if perlu_konfirmasi:
+    konfirmasi = st.checkbox(
+        "Saya sudah memeriksa daftar pencocokan nama di atas dan "
+        "menyetujui barang yang dicocokkan setelah normalisasi serta "
+        "barang yang tidak ketemu pasangannya tetap ikut dihitung "
+        "(baris yang tidak seharusnya ikut sudah saya hapus dari tabel).")
+    if not konfirmasi:
+        st.info("Centang konfirmasi di atas untuk mengaktifkan unduhan.")
+d = st.columns(4)
+d[0].download_button("Template Minus (.xlsx)",
+                     tulis_template_xlsx(rows_minus),
+                     "Penyesuaian-Stok-Minus.xlsx",
+                     "application/vnd.openxmlformats-officedocument."
+                     "spreadsheetml.sheet", disabled=not konfirmasi)
+d[1].download_button("Template Plus (.xlsx)",
+                     tulis_template_xlsx(rows_plus),
+                     "Penyesuaian-Stok-Plus.xlsx",
+                     "application/vnd.openxmlformats-officedocument."
+                     "spreadsheetml.sheet", disabled=not konfirmasi)
+if gabungan:
+    d[2].download_button("Template Gabungan (.xlsx)",
+                         tulis_template_xlsx(rows_minus + rows_plus),
+                         "Penyesuaian-Stok-Gabungan.xlsx",
+                         "application/vnd.openxmlformats-officedocument."
+                         "spreadsheetml.sheet", disabled=not konfirmasi)
+d[3].download_button("Laporan pengecekan (.md)",
+                     laporan_cek(hasil, pengaturan).encode("utf-8"),
+                     "laporan-pengecekan.md", "text/markdown")
+st.caption("Sebelum impor ke Accurate: cek nama gudang, biaya satuan yang "
+           "kosong, dan peringatan di atas. Tanggal penyesuaian diisi saat "
+           "impor (tidak ada di template).")

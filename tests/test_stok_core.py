@@ -1,0 +1,263 @@
+"""Tes logika inti dengan data SINTETIS (bukan data asli).
+
+Jalankan dari folder app-v1:
+    python -m pytest tests/ -q      (bila pytest terpasang)
+    python tests/test_stok_core.py  (tanpa pytest)
+"""
+import io
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
+                       MODE_SATU, TEMPLATE_HEADERS,
+                       Baris, Pengaturan, baris_template,
+                       gabung_tiga_sumber, laporan_cek, normalisasi_nama,
+                       opsi_kolom_opname, parse_master, parse_mutasi, parse_opname,
+                       parse_sheet_query, parse_stok_awal,
+                       parse_sumber_biaya, proses, terapkan_master,
+                       read_sheets_xml, sheet_kandidat, tulis_template_xlsx)
+
+
+def contoh():
+    return [
+        # selisih = 8 - (10+2-1) = -3  (minus, SDIT)
+        Baris("Seragam SDIT Contoh A", "KODE-A", 10, 2, 1, 8),
+        # selisih = 5 - (1+0-0) = +4   (plus, TKIT)
+        Baris("Seragam TKIT Contoh B", "KODE-B", 1, 0, 0, 5),
+        # selisih 0
+        Baris("Seragam SDIT Contoh C", "KODE-C", 3, 1, 1, 3),
+        # opname kosong, stok sistem 2 -> minus 2 bila kosong=0
+        Baris("Seragam Taud Contoh D", "", 2, 0, 0, None),
+        # kode panjang >30, plus 1
+        Baris("Barang Contoh E", "X" * 35, 0, 0, 0, 1),
+    ]
+
+
+def test_rumus_dan_hitung():
+    h = proses(contoh(), Pengaturan())
+    assert h["total"] == 5
+    assert len(h["nol"]) == 1
+    assert len(h["minus"]) == 2 and h["qty_minus"] == 5
+    assert len(h["plus"]) == 2 and h["qty_plus"] == 5
+
+
+def test_mode_gudang():
+    # Aturan utama: kode SDIT -> Kantin SD, selain itu -> Karamat.
+    p = Pengaturan(gudang_sd="G-SD", gudang_tk="G-KARAMAT")
+    assert p.mode_gudang == MODE_KODE_SDIT
+    h = proses(contoh(), p)
+    gudang = {b.nama: b.gudang for b in h["minus"] + h["plus"]}
+    assert gudang["Seragam SDIT Contoh A"] == "G-SD"       # minus SDIT
+    assert gudang["Seragam TKIT Contoh B"] == "G-KARAMAT"  # plus non-SDIT
+    assert gudang["Seragam Taud Contoh D"] == "G-KARAMAT"  # minus non-SDIT
+    assert gudang["Barang Contoh E"] == "G-KARAMAT"        # selain SDIT
+
+    p = Pengaturan(mode_gudang=MODE_HISTORIS, gudang_sd="G-SD", gudang_tk="G-TK")
+    h = proses(contoh(), p)
+    gudang = {b.nama: b.gudang for b in h["minus"] + h["plus"]}
+    assert gudang["Seragam SDIT Contoh A"] == "G-SD"    # minus SDIT
+    assert gudang["Seragam Taud Contoh D"] == "G-TK"    # minus Taud
+    assert gudang["Seragam TKIT Contoh B"] == "G-SD"    # plus: historis semua SD
+
+    p.mode_gudang = MODE_JENJANG
+    h = proses(contoh(), p)
+    gudang = {b.nama: b.gudang for b in h["minus"] + h["plus"]}
+    assert gudang["Seragam TKIT Contoh B"] == "G-TK"    # plus ikut jenjang
+
+    p.mode_gudang = MODE_SATU
+    p.gudang_satu = "G-SATU"
+    h = proses(contoh(), p)
+    assert all(b.gudang == "G-SATU" for b in h["minus"] + h["plus"])
+
+
+def test_opname_kosong_toggle():
+    h = proses(contoh(), Pengaturan(so_kosong_sebagai_nol=False))
+    assert len(h["dilewati"]) == 1
+    assert len(h["minus"]) == 1 and h["qty_minus"] == 3
+
+
+def test_peringatan_kode_dan_biaya():
+    h = proses(contoh(), Pengaturan())
+    semua = {b.nama: " ".join(b.peringatan) for b in h["minus"] + h["plus"]}
+    assert "Kode kosong" in semua["Seragam Taud Contoh D"]
+    assert ">30" in semua["Barang Contoh E"]
+    assert "Biaya satuan kosong" in semua["Seragam SDIT Contoh A"]
+    # kode kosong diisi nama, kode panjang tidak dipotong
+    d = next(b for b in h["minus"] if b.nama.endswith("Contoh D"))
+    assert baris_template(d, -2, Pengaturan())["Kode"] == d.nama
+    e = next(b for b in h["plus"] if b.nama.endswith("Contoh E"))
+    assert len(baris_template(e, 1, Pengaturan())["Kode"]) == 35
+
+
+def test_prioritas_biaya():
+    sumber = {"harga": {"seragam sdit contoh a": 1000},
+              "template_sebelumnya": {"seragam sdit contoh a": 2000}}
+    h = proses(contoh(), Pengaturan(), sumber)
+    a = next(b for b in h["minus"] if b.nama.endswith("Contoh A"))
+    assert a.biaya == 1000 and a.sumber_biaya == "harga"
+    p = Pengaturan(prioritas_biaya=("template_sebelumnya", "harga"))
+    h = proses(contoh(), p, sumber)
+    a = next(b for b in h["minus"] if b.nama.endswith("Contoh A"))
+    assert a.biaya == 2000
+
+
+def test_nama_mirip_tidak_digabung():
+    baris = [Baris("Kerudung - M", "", 0, 0, 0, 1),
+             Baris("Kerudung-M", "", 0, 0, 0, 2),
+             Baris("KERUDUNG  -  M", "", 0, 0, 0, 3)]
+    h = proses(baris, Pengaturan())
+    assert len(h["plus"]) == 3                    # tetap 3 baris terpisah
+    assert len(h["nama_mirip"]) == 1 and len(h["nama_mirip"][0]) == 3
+
+
+def _xlsx_sintetis():
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sheet3"
+    ws.append(["Nama Barang2", "Kode Barang2", "31 Jan 26", "Mutasi Masuk",
+               "Mutasi Keluar", "Stok Opname 27 nov", "Selisih Mutasi",
+               "STOK 31 Okt", "Selisih"])
+    ws.append(["Seragam SDIT Contoh A", "KODE-A", 10, 2, 1, 8, 1, 11, -3])
+    ws.append(["Seragam TKIT Contoh B", "KODE-B", 1, 0, 0, 5, 0, 1, 4])
+    ws2 = wb.create_sheet("Lain")
+    ws2.append(["acak", "saja"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_baca_query_xml_dan_parse():
+    sheets = read_sheets_xml(_xlsx_sintetis())
+    assert sheet_kandidat(sheets) == ["Sheet3"]
+    baris = parse_sheet_query(sheets["Sheet3"])
+    assert [b.nama for b in baris] == ["Seragam SDIT Contoh A",
+                                       "Seragam TKIT Contoh B"]
+    assert baris[0].stok_awal == 10 and baris[0].stok_opname == 8
+    h = proses(baris, Pengaturan())
+    assert h["qty_minus"] == 3 and h["qty_plus"] == 4
+
+
+def test_sumber_biaya_dan_template_output():
+    from openpyxl import Workbook, load_workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Template"
+    ws.append(TEMPLATE_HEADERS)
+    ws.append(["Seragam SDIT Contoh A", "KODE-A", None, 3, 1500, "G-SD",
+               "Pengurangan"] + [None] * 8)
+    buf = io.BytesIO()
+    wb.save(buf)
+    peta = parse_sumber_biaya(read_sheets_xml(buf.getvalue()))
+    assert peta["seragam sdit contoh a"][0] == 1500
+
+    h = proses(contoh(), Pengaturan())
+    rows = [baris_template(b, b.selisih(), Pengaturan()) for b in h["minus"]]
+    wb2 = load_workbook(io.BytesIO(tulis_template_xlsx(rows)))
+    ws2 = wb2["Template"]
+    assert [c.value for c in ws2[1]] == TEMPLATE_HEADERS
+    assert ws2.max_row == 1 + len(rows)
+    assert "Laporan Pengecekan" in laporan_cek(h, Pengaturan())
+
+
+def test_normalisasi_dan_tiga_file():
+    # Varian penulisan menjadi kunci yang sama.
+    assert normalisasi_nama("Kerudung - M") == normalisasi_nama("Kerudung M")
+    assert normalisasi_nama("Set-Akhwat-CUSTOM") == \
+        normalisasi_nama("Set-Akhwat-Custom")
+    assert normalisasi_nama("Akhwat  L") == normalisasi_nama("Akhwat L")
+
+    stok = {"S": [(1, ["Nama Barang", "Kode Barang", "Kategori Barang",
+                        "Total Nama Gudang"]),
+                  (2, ["", "", "", "Kuantitas"]),
+                  (3, ["Seragam SDIT Contoh A", "KODE-A", "Seragam", "10"]),
+                  (4, ["Seragam TKIT Kerudung M", "100014", "Seragam", "0"]),
+                  (5, ["Barang Lain", "KODE-X", "Makanan", "99"])]}
+    mutasi = {"M": [(1, ["Kode Barang", "Nama Barang", "Deskripsi",
+                          "Masuk", "Keluar", "Kategori Barang"]),
+                    (2, ["KODE-A", "Seragam SDIT Contoh A",
+                         "Saldo Barang per 30 Oct 2026", "10", "0",
+                         "Seragam"]),
+                    (3, ["KODE-A", "Seragam SDIT Contoh A", "Penjualan",
+                         "2", "1", "Seragam"])]}
+    so = {"SO": [(1, ["Nama Barang", "Kategori Barang", "Kode Barang",
+                       "Hasil Stok Opname OKT", "Hasil Stok Opname NOV"]),
+                 (2, ["Seragam SDIT Contoh A", "Seragam", "KODE-A", "9", "8"]),
+                 (3, ["Seragam TKIT Kerudung - M", "Seragam", "", "0", "5"]),
+                 (4, ["Seragam SDIT Hanya Opname", "Seragam", "", "0", "2"])]}
+    a = parse_stok_awal(stok)
+    assert len(a) == 2  # kategori Makanan terfilter
+    m = parse_mutasi(mutasi)
+    assert m[normalisasi_nama("Seragam SDIT Contoh A")]["masuk"] == 2
+    opsi = opsi_kolom_opname(so)
+    assert len(opsi) == 2
+    o = parse_opname(so, opsi[-1][0], opsi[-1][1])
+    baris, laporan = gabung_tiga_sumber(a, m, o)
+    h = proses(baris, Pengaturan())
+    # A: 8-(10+2-1)=-3 minus; Kerudung M cocok setelah normalisasi: +5;
+    # Hanya Opname: +2 dan masuk laporan tidak ketemu di stok awal.
+    assert h["qty_minus"] == 3 and h["qty_plus"] == 7
+    masalah = {x["nama"]: " ".join(x["masalah"]) for x in laporan}
+    assert "normalisasi" in masalah["Seragam TKIT Kerudung M"]
+    assert "tidak ada di stok awal" in masalah["Seragam SDIT Hanya Opname"]
+    # Stok opname terisi -> Warning, barisnya di bawah pada output,
+    # dan Keterangan template berisi warning.
+    status = {x["nama"]: x["status"] for x in laporan}
+    assert status["Seragam TKIT Kerudung M"] == "Warning"
+    assert h["plus"][-1].nama_perlu_perhatian
+    kerudung = next(b for b in h["plus"]
+                    if b.nama == "Seragam TKIT Kerudung M")
+    assert "WARNING" in baris_template(kerudung, 5, Pengaturan())["Keterangan"]
+    # Nama bermasalah tetapi stok opname kosong -> Aman, tanpa warning.
+    aman = Baris("Seragam SDIT Contoh Aman", "KODE-AMAN", 2, 0, 0, None)
+    aman.nama_perlu_perhatian = True
+    aman.keterangan_nama = "Ada di stok awal, tidak ada di opname"
+    h2 = proses([aman], Pengaturan())
+    assert baris_template(aman, -2, Pengaturan())["Keterangan"] is None
+    assert not any("WARNING" in x for x in aman.peringatan)
+
+
+def test_master_pemetaan_kode():
+    master_sheets = {"Daftar": [
+        (1, ["Kategori Barang", "Kode Barang", "Nama Barang",
+             "Nama Satuan", "Harga Beli", "Harga Jual"]),
+        (2, ["Seragam", "KODE-ACC-A", "Seragam SDIT Contoh A", "pcs",
+             "1000", "2000"]),
+        (3, ["Seragam", "100014", "Seragam TKIT Kerudung M", "pcs",
+             "0", "0"])]}
+    master = parse_master(master_sheets)
+    baris = [Baris("Seragam SDIT Contoh A", "kode-client-a", 0, 0, 0, 1),
+             Baris("Seragam TKIT Kerudung - M", "", 0, 0, 0, 1),
+             Baris("Barang Tidak Ada", "X", 0, 0, 0, 1)]
+    laporan = terapkan_master(baris, master)
+    assert baris[0].kode == "KODE-ACC-A" and baris[0].unit == "pcs"
+    assert baris[1].kode == "100014"  # cocok setelah normalisasi nama
+    status = {x["nama"]: x["status"] for x in laporan}
+    assert status["Barang Tidak Ada"] == "Tidak ketemu di master"
+
+
+def test_biaya_pivot_rata_rata():
+    sheets = {
+        "Sheet1": [(1, ["Row Labels", "Sum of Kuantitas",
+                        "Sum of Total Harga", "Sum of Rata Rata"]),
+                   (2, ["Seragam SDIT Contoh A", "10", "500000", "50000"])],
+        "Rincian": [(1, ["Nama Barang", "@Harga", "Total Harga"]),
+                    (2, ["Seragam SDIT Contoh A", "51000", "510000"])],
+    }
+    peta = parse_sumber_biaya(sheets)
+    assert peta["seragam sdit contoh a"][0] == 50000  # Sum of Rata Rata
+
+
+if __name__ == "__main__":
+    gagal = 0
+    for nama, fn in sorted(globals().items()):
+        if nama.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"LULUS {nama}")
+            except AssertionError as e:
+                gagal += 1
+                print(f"GAGAL {nama}: {e}")
+    sys.exit(1 if gagal else 0)
