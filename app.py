@@ -7,13 +7,18 @@ import streamlit as st
 
 from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        MODE_SATU, Pengaturan, baris_template,
-                       gabung_tiga_sumber, laporan_cek, opsi_kolom_opname,
-                       gabung_sumber_biaya, lengkapkan_baris_template,
-                       parse_master, parse_mutasi, parse_opname,
-                       parse_sheet_query,
+                       daftar_kategori, gabung_tiga_sumber,
+                       gabung_sumber_biaya, gudang_dari_opsi_opname,
+                       laporan_cek, lengkapkan_baris_template,
+                       opsi_kolom_opname, parse_master, parse_mutasi,
+                       parse_opname_detail, parse_sheet_query,
                        parse_stok_awal, parse_sumber_biaya, proses,
                        read_sheets_xml, sheet_kandidat, terapkan_master,
-                       tulis_template_xlsx)
+                       tulis_data_tidak_valid_xlsx, tulis_template_xlsx,
+                       tulis_validasi_xlsx, validasi_opname)
+
+XLSX_MIME = ("application/vnd.openxmlformats-officedocument."
+             "spreadsheetml.sheet")
 
 st.set_page_config(page_title="Penyesuaian Stok", layout="wide")
 st.title("Penyesuaian Stok")
@@ -29,6 +34,7 @@ st.caption(
 
 # ------------------------------------------------------------ pengaturan
 with st.sidebar:
+    menu = st.radio("Menu", ["Penyesuaian Stok", "Validasi Stok Opname"])
     st.header("Pengaturan (cek dulu!)")
     st.caption("Nilai awal mengikuti keputusan pemilik proses. "
                "Tetap periksa sebelum mengunduh hasil.")
@@ -80,12 +86,91 @@ pengaturan = Pengaturan(mode_gudang=mode, gudang_sd=gudang_sd,
                         kode_kosong_isi_nama=kode_isi_nama,
                         prioritas_biaya=prioritas)
 
+# ------------------------------------------------------- menu validasi SO
+if menu == "Validasi Stok Opname":
+    st.subheader("Validasi Stok Opname")
+    st.caption(
+        "Membandingkan hasil stok opname satu gudang dengan Kuantitas "
+        "barang per gudang pada gudang yang sama: Karamat melawan "
+        "Karamat, SDIT melawan SDIT. Pencocokan memakai nama persis. "
+        "Nilai opname ngaco seperti barcode dikeluarkan dan dibuatkan "
+        "Excel terpisah.")
+    cv1, cv2 = st.columns(2)
+    file_kuantitas_v = cv1.file_uploader(
+        "Kuantitas barang per gudang (hasil gudang)", type=["xlsx"],
+        key="validasi_kuantitas")
+    file_so_v = cv2.file_uploader(
+        "Hasil stok opname (format baru atau lama)", type=["xlsx"],
+        key="validasi_so")
+    if not (file_kuantitas_v and file_so_v):
+        st.info("Upload file kuantitas per gudang dan file stok opname "
+                "untuk mulai validasi.")
+        st.stop()
+    try:
+        sheets_kuantitas_v = read_sheets_xml(file_kuantitas_v.getvalue())
+        sheets_so_v = read_sheets_xml(file_so_v.getvalue())
+        kategori_v = st.multiselect(
+            "Filter kategori barang (dari kolom Kategori Barang file "
+            "kuantitas; kosong = semua kategori)",
+            daftar_kategori(sheets_kuantitas_v),
+            default=(["Seragam"] if "Seragam" in
+                     daftar_kategori(sheets_kuantitas_v) else []),
+            key="validasi_kategori")
+        opsi_v = opsi_kolom_opname(sheets_so_v)
+        if not opsi_v:
+            raise ValueError("Tidak ada kolom stok opname di file SO.")
+        label_v = st.selectbox(
+            "Stok opname di gudang mana yang divalidasi",
+            [o[2] for o in opsi_v], index=len(opsi_v) - 1,
+            key="validasi_gudang")
+        sheet_v, kolom_v, _ = opsi_v[[o[2] for o in opsi_v].index(label_v)]
+        gudang_v = gudang_dari_opsi_opname(label_v)
+        opname_v, tidak_valid_v = parse_opname_detail(
+            sheets_so_v, sheet_v, kolom_v, kategori_v)
+        kuantitas_v = parse_stok_awal(
+            sheets_kuantitas_v, kategori_v, gudang=gudang_v)
+    except Exception as e:
+        st.error(f"File validasi tidak bisa diproses: {e}")
+        st.stop()
+    baris_v = validasi_opname(opname_v, kuantitas_v)
+    ringkas_v = {}
+    for x in baris_v:
+        ringkas_v[x["status"]] = ringkas_v.get(x["status"], 0) + 1
+    c = st.columns(5)
+    c[0].metric("Cocok", ringkas_v.get("Cocok", 0))
+    c[1].metric("Beda", ringkas_v.get("Beda", 0))
+    c[2].metric("Opname kosong", ringkas_v.get("Opname kosong", 0))
+    c[3].metric("Tidak ketemu pasangan",
+                ringkas_v.get("Tidak ada di kuantitas gudang", 0)
+                + ringkas_v.get("Tidak ada di stok opname", 0))
+    c[4].metric("Data tidak valid", len(tidak_valid_v))
+    st.dataframe(
+        [{"Status": x["status"], "Nama Barang": x["nama"],
+          "Kode Barang": x["kode"], "Stok Opname": x["stok_opname"],
+          "Kuantitas Gudang": x["kuantitas_gudang"],
+          "Selisih (Kuantitas - Opname)": x["selisih"]}
+         for x in baris_v],
+        use_container_width=True)
+    dv = st.columns(2)
+    dv[0].download_button(
+        "Hasil Validasi (.xlsx)", tulis_validasi_xlsx(baris_v),
+        "Validasi-Stok-Opname.xlsx", XLSX_MIME)
+    if tidak_valid_v:
+        st.warning(f"{len(tidak_valid_v)} baris data opname tidak valid "
+                   "(diduga barcode) dikeluarkan dari validasi.")
+        dv[1].download_button(
+            "Data Tidak Valid (.xlsx)",
+            tulis_data_tidak_valid_xlsx(tidak_valid_v),
+            "Stok-Opname-Data-Tidak-Valid.xlsx", XLSX_MIME)
+    st.stop()
+
 # ---------------------------------------------------------------- upload
 sumber_data = st.radio(
     "Sumber data",
     ["Mentahan Yang Di Upload (3 file)", "powerQuery (cara lama)"],
     horizontal=True)
-kategori = "Seragam"
+kategori = ["Seragam"]
+tidak_valid = []
 laporan_pencocokan = []
 perlu_konfirmasi = False
 
@@ -97,33 +182,66 @@ if sumber_data.startswith("Mentahan"):
         "tidak digabung; ditampilkan di daftar konfirmasi, ditaruh di "
         "bawah pada output, aman selama stok opname-nya kosong atau 0 "
         "dan warning bila terisi lebih dari 0.")
-    kategori = st.text_input("Filter kategori barang", kategori,
-                             help="Kosongkan untuk semua kategori.")
     c1, c2, c3 = st.columns(3)
     file_stok = c1.file_uploader("1. Kuantitas barang per gudang (stok awal)",
                                  type=["xlsx"])
     file_mutasi = c2.file_uploader("2. Mutasi per gudang", type=["xlsx"])
-    file_so = c3.file_uploader("3. Hasil stok opname", type=["xlsx"])
+    file_so = c3.file_uploader(
+        "3. Hasil stok opname (format baru atau lama)", type=["xlsx"])
+    if file_stok:
+        try:
+            sheets_stok = read_sheets_xml(file_stok.getvalue())
+            pilihan_kategori = daftar_kategori(sheets_stok)
+        except Exception as e:
+            st.error(f"File stok awal tidak bisa dibaca: {e}")
+            st.stop()
+        kategori = st.multiselect(
+            "Filter kategori barang (dari kolom Kategori Barang file "
+            "kuantitas; bisa multi select, kosong = semua kategori)",
+            pilihan_kategori,
+            default=(["Seragam"] if "Seragam" in pilihan_kategori else []))
     if not (file_stok and file_mutasi and file_so):
-        st.info("Upload ketiga file mentah untuk mulai.")
+        st.info("Upload ketiga file mentah untuk mulai. Filter kategori "
+                "muncul setelah file kuantitas per gudang di-upload.")
         st.stop()
     try:
-        stok_awal = parse_stok_awal(
-            read_sheets_xml(file_stok.getvalue()), kategori)
-        mutasi = parse_mutasi(
-            read_sheets_xml(file_mutasi.getvalue()), kategori)
         sheets_so = read_sheets_xml(file_so.getvalue())
         opsi = opsi_kolom_opname(sheets_so)
         if not opsi:
-            raise ValueError("Tidak ada kolom Hasil Stok Opname di file SO.")
+            raise ValueError("Tidak ada kolom stok opname di file SO.")
         label_so = st.selectbox(
-            "Kolom hasil opname yang dipakai",
+            "Kolom hasil opname yang dipakai (format baru: pilih "
+            "stok opname di gudang mana, sekali hitung satu gudang)",
             [o[2] for o in opsi], index=len(opsi) - 1)
         sheet_so, kolom_so, _ = opsi[[o[2] for o in opsi].index(label_so)]
-        opname = parse_opname(sheets_so, sheet_so, kolom_so)
+        gudang_so = gudang_dari_opsi_opname(label_so)
+        stok_awal = parse_stok_awal(sheets_stok, kategori, gudang=gudang_so)
+        # Mutasi format lama tercampur tanpa kolom gudang: dipakai total
+        # apa adanya (keputusan pemilik proses).
+        mutasi = parse_mutasi(
+            read_sheets_xml(file_mutasi.getvalue()), kategori)
+        opname, tidak_valid = parse_opname_detail(
+            sheets_so, sheet_so, kolom_so, kategori)
+        if gudang_so == "karamat":
+            pengaturan.mode_gudang = MODE_SATU
+            pengaturan.gudang_satu = gudang_tk
+            st.info("Menghitung gudang Karamat saja: stok awal dari kolom "
+                    "Gudang Utama Karamat, hasil penyesuaian masuk "
+                    f"{gudang_tk}. Mutasi dipakai total apa adanya.")
+        elif gudang_so == "sdit":
+            pengaturan.mode_gudang = MODE_SATU
+            pengaturan.gudang_satu = gudang_sd
+            st.info("Menghitung gudang SDIT saja: stok awal dari kolom "
+                    "Gudang Kantin SD, hasil penyesuaian masuk "
+                    f"{gudang_sd}. Mutasi dipakai total apa adanya.")
     except Exception as e:
         st.error(f"File mentah tidak bisa diproses: {e}")
         st.stop()
+    if tidak_valid:
+        st.warning(
+            f"{len(tidak_valid)} baris data opname tidak valid (nilai "
+            "tidak wajar, diduga barcode hasil scan) dikeluarkan dari "
+            "hitungan. Unduh Excel terpisahnya di bagian Unduh hasil.")
     baris_list, laporan_pencocokan = gabung_tiga_sumber(
         stok_awal, mutasi, opname)
     if laporan_pencocokan:
@@ -216,10 +334,9 @@ if file_referensi:
     except Exception as e:
         st.error(f"File referensi tidak bisa diproses: {e}")
         st.stop()
-    from stok_core import normalisasi_nama
     beda = []
     for b in baris_list:
-        ref = referensi.get(normalisasi_nama(b.nama))
+        ref = referensi.get(b.nama)  # nama persis, sama seperti hitungan
         if ref is None or b.stok_opname is None:
             continue
         if ref["qty"] != b.stok_opname:
@@ -310,7 +427,7 @@ if perlu_konfirmasi:
         "(baris yang tidak seharusnya ikut sudah saya hapus dari tabel).")
     if not konfirmasi:
         st.info("Centang konfirmasi di atas untuk mengaktifkan unduhan.")
-d = st.columns(4)
+d = st.columns(5)
 d[0].download_button("Template Minus (.xlsx)",
                      tulis_template_xlsx(rows_minus),
                      "Penyesuaian-Stok-Minus.xlsx",
@@ -330,6 +447,11 @@ if gabungan:
 d[3].download_button("Laporan pengecekan (.md)",
                      laporan_cek(hasil, pengaturan).encode("utf-8"),
                      "laporan-pengecekan.md", "text/markdown")
+if tidak_valid:
+    d[4].download_button(
+        "Data Tidak Valid (.xlsx)",
+        tulis_data_tidak_valid_xlsx(tidak_valid),
+        "Stok-Opname-Data-Tidak-Valid.xlsx", XLSX_MIME)
 st.caption("Sebelum impor ke Accurate: cek nama gudang, biaya satuan yang "
            "kosong, dan peringatan di atas. Tanggal penyesuaian diisi saat "
            "impor (tidak ada di template).")

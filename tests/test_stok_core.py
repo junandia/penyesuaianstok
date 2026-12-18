@@ -15,10 +15,13 @@ from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        Baris, Pengaturan, baris_template,
                        gabung_sumber_biaya, gabung_tiga_sumber, laporan_cek,
                        lengkapkan_baris_template, normalisasi_nama,
-                       opsi_kolom_opname, parse_master, parse_mutasi, parse_opname,
-                       parse_sheet_query, parse_stok_awal,
-                       parse_sumber_biaya, proses, terapkan_master,
-                       read_sheets_xml, sheet_kandidat, tulis_template_xlsx)
+                       daftar_kategori, gudang_dari_opsi_opname,
+                       opsi_kolom_opname, parse_master, parse_mutasi,
+                       parse_opname, parse_opname_detail, parse_sheet_query,
+                       parse_stok_awal, parse_sumber_biaya, proses,
+                       read_sheets_xml, sheet_kandidat, terapkan_master,
+                       tulis_data_tidak_valid_xlsx, tulis_template_xlsx,
+                       tulis_validasi_xlsx, validasi_opname)
 
 
 def contoh():
@@ -285,6 +288,64 @@ def test_lengkapkan_baris_template_pertahankan_keterangan():
     assert lengkap[1]["Keterangan"] == "WARNING: nama berbeda"
     assert lengkap[1]["Biaya Satuan"] == 0  # nol bukan kosong
     assert lengkap[0]["No. Seri/Produksi Aktif"] is None
+
+
+def test_format_baru_multi_kategori_dan_validasi():
+    # Data sintetis format baru: SO dipisah Karamat/SDIT, sekali hitung
+    # satu gudang; barcode dikeluarkan ke Excel terpisah.
+    kuantitas = {"K": [
+        (5, ["Nama Barang", "", "", "Kode Barang", "Kategori Barang",
+             "Gudang Kantin SD-EKRAF", "", "Gudang Utama Karamat-EKRAF",
+             "", "Total Nama Gudang"]),
+        (6, ["", "", "", "", "", "Kuantitas", "Total Biaya", "Kuantitas",
+             "Total Biaya", "Kuantitas"]),
+        (7, ["Buku Contoh A", "", "", "BUKU-A", "Pustaka Ekraf",
+             "9", "0", "50", "0", "59"]),
+        (8, ["Buku Contoh B", "", "", "BUKU-B", "Pustaka Ustadz",
+             "0", "0", "20", "0", "20"]),
+        (9, ["Makanan Contoh", "", "", "1001", "Makanan",
+             "0", "0", "3", "0", "3"]),
+    ]}
+    assert daftar_kategori(kuantitas) == [
+        "Makanan", "Pustaka Ekraf", "Pustaka Ustadz"]
+    karamat = parse_stok_awal(
+        kuantitas, ["Pustaka Ekraf", "Pustaka Ustadz"], gudang="karamat")
+    assert karamat["Buku Contoh A"]["qty"] == 50
+    assert "Makanan Contoh" not in karamat  # multi-select kategori
+    sdit = parse_stok_awal(kuantitas, [], gudang="sdit")
+    assert sdit["Buku Contoh A"]["qty"] == 9
+
+    so = {"SO": [
+        (5, ["", "Kategori Barang", "Kode Barang", "Nama Barang",
+             "Nama Satuan", "STOK OPNAME KARAMAT", "STOK OPNAME SDIT"]),
+        (6, ["", "Pustaka Ekraf", "BUKU-A", "Buku Contoh A", "pcs",
+             "50", "9"]),
+        (7, ["", "Pustaka Ustadz", "BUKU-B", "Buku Contoh B", "pcs",
+             "18", ""]),
+        (8, ["", "Makanan", "1001", "Makanan Contoh", "pcs",
+             "8996001313633", ""]),
+    ]}
+    opsi = opsi_kolom_opname(so)
+    assert [gudang_dari_opsi_opname(o[2]) for o in opsi] == [
+        "karamat", "sdit"]
+    opname, tidak_valid = parse_opname_detail(
+        so, opsi[0][0], opsi[0][1], ["Pustaka Ekraf", "Pustaka Ustadz"])
+    assert opname["Buku Contoh A"]["so"] == 50
+    assert len(tidak_valid) == 1
+    assert tidak_valid[0]["nama"] == "Makanan Contoh"
+    # Barcode tidak masuk hitungan walau kategorinya dipilih.
+    opname_all, _ = parse_opname_detail(so, opsi[0][0], opsi[0][1], [])
+    assert opname_all["Makanan Contoh"]["so"] is None
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(tulis_data_tidak_valid_xlsx(tidak_valid)))
+    assert wb["Data Tidak Valid"].max_row == 2
+
+    hasil = validasi_opname(opname, karamat)
+    status = {x["nama"]: x["status"] for x in hasil}
+    assert status == {"Buku Contoh A": "Cocok", "Buku Contoh B": "Beda"}
+    assert hasil[-1]["status"] == "Beda"  # bermasalah di bawah
+    wb2 = load_workbook(io.BytesIO(tulis_validasi_xlsx(hasil)))
+    assert wb2["Validasi Stok Opname"].max_row == 3
 
 
 if __name__ == "__main__":

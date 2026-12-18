@@ -323,6 +323,36 @@ def _kolom(header, *kata):
     return None
 
 
+def _kategori_cocok(kat, kategori) -> bool:
+    """Filter kategori: string lama, daftar multi-select, atau kosong=semua."""
+    if kategori is None:
+        return True
+    if isinstance(kategori, str):
+        pilihan = [kategori] if kategori.strip() else []
+    else:
+        pilihan = [str(x) for x in kategori if str(x).strip()]
+    if not pilihan:
+        return True
+    return str(kat or "").strip().lower() in {x.strip().lower() for x in pilihan}
+
+
+def daftar_kategori(sheets: dict) -> list:
+    """Daftar Kategori Barang dari file Kuantitas Barang per Gudang."""
+    for _name, table in sheets.items():
+        hi, header = _cari_header(table, "nama barang", "kategori barang",
+                                  "total nama gudang")
+        if hi is None:
+            continue
+        kat_i = _kolom(header, "kategori barang")
+        hasil = sorted({str(_sel(vals, kat_i) or "").strip()
+                        for _ri, vals in table[hi + 1:]
+                        if str(_sel(vals, kat_i) or "").strip()},
+                       key=str.lower)
+        if hasil:
+            return hasil
+    return []
+
+
 def _tambah(peta, nama, kode, **nilai):
     # Pencocokan antar sumber memakai nama persis (persis hasil 27 Nov):
     # varian penulisan tidak digabung, hanya dilaporkan untuk konfirmasi.
@@ -337,11 +367,12 @@ def _tambah(peta, nama, kode, **nilai):
         entri[k] = entri.get(k, 0.0) + v
 
 
-def parse_stok_awal(sheets: dict, kategori: str = "Seragam") -> dict:
+def parse_stok_awal(sheets: dict, kategori="Seragam", gudang=None) -> dict:
     """File Kuantitas Barang per Gudang -> {kunci: {nama, kode, qty}}.
 
-    Mengambil kolom Total Nama Gudang (semua gudang). Bila kolom kategori
-    ada dan `kategori` diisi, hanya kategori itu yang diambil.
+    Default mengambil Total Nama Gudang. Bila `gudang` = "karamat" atau
+    "sdit", mengambil kolom kuantitas gudang itu saja. `kategori` boleh
+    satu string (cara lama) atau daftar multi-select; kosong = semua.
     """
     for _name, table in sheets.items():
         hi, header = _cari_header(table, "nama barang", "total nama gudang")
@@ -351,6 +382,12 @@ def parse_stok_awal(sheets: dict, kategori: str = "Seragam") -> dict:
         kode_i = _kolom(header, "kode barang")
         kat_i = _kolom(header, "kategori barang")
         total_i = _kolom(header, "total nama gudang")
+        if gudang == "karamat":
+            total_i = next((i for i, x in enumerate(header)
+                            if "karamat" in x), total_i)
+        elif gudang == "sdit":
+            total_i = next((i for i, x in enumerate(header)
+                            if "kantin sd" in x or "sdit" in x), total_i)
         mulai = hi + 1
         # Baris sub-header "Kuantitas / Total Biaya" dilewati.
         if mulai < len(table) and any(
@@ -361,10 +398,9 @@ def parse_stok_awal(sheets: dict, kategori: str = "Seragam") -> dict:
             nama = str(_sel(vals, nama_i) or "").strip()
             if not nama or nama.lower().startswith("total"):
                 continue
-            if kategori and kat_i is not None:
-                kat = str(_sel(vals, kat_i) or "").strip()
-                if kat and kat.lower() != kategori.strip().lower():
-                    continue
+            if kat_i is not None and not _kategori_cocok(
+                    _sel(vals, kat_i), kategori):
+                continue
             _tambah(peta, nama, str(_sel(vals, kode_i) or "").strip(),
                     qty=_num(_sel(vals, total_i)) or 0.0)
         if peta:
@@ -373,7 +409,7 @@ def parse_stok_awal(sheets: dict, kategori: str = "Seragam") -> dict:
                      "kolom Nama Barang dan Total Nama Gudang.")
 
 
-def parse_mutasi(sheets: dict, kategori: str = "Seragam") -> dict:
+def parse_mutasi(sheets: dict, kategori="Seragam") -> dict:
     """File Mutasi per Gudang -> {kunci: {nama, kode, masuk, keluar}}.
 
     Baris saldo awal dikeluarkan, sisanya digroup per barang.
@@ -397,10 +433,9 @@ def parse_mutasi(sheets: dict, kategori: str = "Seragam") -> dict:
             desk = str(_sel(vals, desk_i) or "").strip().lower()
             if not nama or desk.startswith("saldo barang per"):
                 continue
-            if kategori and kat_i is not None:
-                kat = str(_sel(vals, kat_i) or "").strip()
-                if kat and kat.lower() != kategori.strip().lower():
-                    continue
+            if kat_i is not None and not _kategori_cocok(
+                    _sel(vals, kat_i), kategori):
+                continue
             _tambah(peta, nama, str(_sel(vals, kode_i) or "").strip(),
                     masuk=_num(_sel(vals, masuk_i)) or 0.0,
                     keluar=_num(_sel(vals, keluar_i)) or 0.0)
@@ -411,34 +446,81 @@ def parse_mutasi(sheets: dict, kategori: str = "Seragam") -> dict:
 
 
 def opsi_kolom_opname(sheets: dict) -> list:
-    """Pilihan kolom hasil opname: [(sheet, indeks_kolom, label)]."""
+    """Pilihan kolom hasil opname: [(sheet, indeks_kolom, label)].
+
+    Format lama: kolom "Hasil Stok Opname ...". Format baru Desember
+    2026: "STOK OPNAME KARAMAT" dan "STOK OPNAME SDIT", dipilih salah
+    satu gudang dalam sekali hitung.
+    """
     opsi = []
     for name, table in sheets.items():
-        hi, header = _cari_header(table, "nama barang", "hasil stok opname")
+        hi, header = _cari_header(table, "nama barang", "stok opname")
         if hi is None:
             continue
         for i, x in enumerate(header):
-            if "hasil stok opname" in x:
+            if "hasil stok opname" in x or x in (
+                    "stok opname karamat", "stok opname sdit"):
                 label = str(table[hi][1][i]).strip()
                 opsi.append((name, i, f"{name} — {label}"))
     return opsi
 
 
-def parse_opname(sheets: dict, sheet: str, kolom_so: int) -> dict:
-    """File hasil stok opname -> {kunci: {nama, kode, so}}."""
+def gudang_dari_opsi_opname(label: str):
+    """'karamat'/'sdit' untuk format baru, None untuk format lama."""
+    u = str(label or "").upper()
+    if "STOK OPNAME KARAMAT" in u:
+        return "karamat"
+    if "STOK OPNAME SDIT" in u:
+        return "sdit"
+    return None
+
+
+BATAS_OPNAME_TIDAK_WAJAR = 1_000_000
+
+
+def parse_opname_detail(sheets: dict, sheet: str, kolom_so: int,
+                        kategori=None):
+    """Parse opname + daftar data tidak valid (diduga barcode).
+
+    Nilai opname >= 1.000.000 dikeluarkan dari hitungan dan dilaporkan
+    terpisah. Semua kolom opname di sheet diperiksa untuk data ngaco,
+    bukan hanya kolom gudang yang sedang dipilih.
+    """
     table = sheets[sheet]
-    hi, header = _cari_header(table, "nama barang", "hasil stok opname")
+    hi, header = _cari_header(table, "nama barang", "stok opname")
     nama_i = _kolom(header, "nama barang")
     kode_i = _kolom(header, "kode barang")
-    peta = {}
-    for _ri, vals in table[hi + 1:]:
+    kat_i = _kolom(header, "kategori barang")
+    satuan_i = _kolom(header, "nama satuan")
+    kolom_opname = [i for i, x in enumerate(header)
+                    if "hasil stok opname" in x or x in (
+                        "stok opname karamat", "stok opname sdit")]
+    peta, tidak_valid = {}, []
+    for ri, vals in table[hi + 1:]:
         nama = str(_sel(vals, nama_i) or "").strip()
         kode = str(_sel(vals, kode_i) or "").strip()
-        so = _num(_sel(vals, kolom_so))
         if not nama or nama.lower().startswith("total"):
             continue
+        nilai = {i: _num(_sel(vals, i)) for i in kolom_opname}
+        ngaco = {i: v for i, v in nilai.items()
+                 if v is not None and v >= BATAS_OPNAME_TIDAK_WAJAR}
+        if ngaco:
+            tidak_valid.append(dict(
+                baris_excel=ri,
+                kategori=str(_sel(vals, kat_i) or "").strip(),
+                kode=kode, nama=nama,
+                satuan=str(_sel(vals, satuan_i) or "").strip(),
+                nilai={str(table[hi][1][i]).strip(): _sel(vals, i)
+                       for i in kolom_opname},
+                alasan="Nilai opname tidak wajar, diduga barcode hasil scan"))
+        if kat_i is not None and not _kategori_cocok(
+                _sel(vals, kat_i), kategori):
+            continue
+        so = nilai.get(kolom_so)
+        if so is not None and so >= BATAS_OPNAME_TIDAK_WAJAR:
+            so = None  # dikeluarkan dari hitungan
         if so is None and not kode:
-            continue  # baris label/pemisah, bukan barang
+            continue
         kunci = nama.strip()
         entri = peta.setdefault(kunci, dict(nama=nama, varian={nama},
                                             kode=kode, so=None))
@@ -447,7 +529,98 @@ def parse_opname(sheets: dict, sheet: str, kolom_so: int) -> dict:
             entri["kode"] = kode
         if so is not None:
             entri["so"] = (entri["so"] or 0.0) + so
-    return peta
+    return peta, tidak_valid
+
+
+def parse_opname(sheets: dict, sheet: str, kolom_so: int,
+                 kategori=None) -> dict:
+    """File hasil stok opname -> {kunci: {nama, kode, so}}."""
+    return parse_opname_detail(sheets, sheet, kolom_so, kategori)[0]
+
+
+def validasi_opname(opname: dict, kuantitas: dict) -> list:
+    """Bandingkan stok opname satu gudang vs kuantitas gudang yang sama.
+
+    Pencocokan nama persis. Mengembalikan baris dict berstatus Cocok,
+    Beda, Opname kosong, Tidak ada di kuantitas gudang, atau Tidak ada
+    di stok opname. Yang bermasalah ditaruh di bawah.
+    """
+    hasil = []
+    for kunci in sorted(set(opname) | set(kuantitas), key=str.lower):
+        o, q = opname.get(kunci), kuantitas.get(kunci)
+        nama = (o or q)["nama"]
+        kode = next((e["kode"] for e in (o, q) if e and e["kode"]), "")
+        so = o["so"] if o else None
+        qty = q["qty"] if q else None
+        if o and not q:
+            status = "Tidak ada di kuantitas gudang"
+        elif q and not o:
+            status = "Tidak ada di stok opname"
+        elif so is None:
+            status = "Opname kosong"
+        elif so == qty:
+            status = "Cocok"
+        else:
+            status = "Beda"
+        hasil.append(dict(
+            nama=nama, kode=kode, stok_opname=so, kuantitas_gudang=qty,
+            selisih=(qty - so if so is not None and qty is not None
+                     else None),
+            status=status))
+    hasil.sort(key=lambda x: (x["status"] != "Cocok", x["nama"].lower()))
+    return hasil
+
+
+def tulis_excel_umum(rows: list, headers: list, sheet: str) -> bytes:
+    """Tulis daftar dict menjadi .xlsx satu sheet dengan header."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet[:31]
+    ws.append(headers)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1F4E79")
+    for r in rows:
+        ws.append([r.get(h) for h in headers])
+    ws.freeze_panes = "A2"
+    if rows:
+        ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def tulis_data_tidak_valid_xlsx(tidak_valid: list) -> bytes:
+    """Excel terpisah untuk data opname ngaco seperti barcode."""
+    kolom_nilai = []
+    for x in tidak_valid:
+        for k in x["nilai"]:
+            if k not in kolom_nilai:
+                kolom_nilai.append(k)
+    headers = (["Baris Excel", "Kategori Barang", "Kode Barang",
+                "Nama Barang", "Nama Satuan"] + kolom_nilai + ["Alasan"])
+    rows = []
+    for x in tidak_valid:
+        r = {"Baris Excel": x["baris_excel"],
+             "Kategori Barang": x["kategori"], "Kode Barang": x["kode"],
+             "Nama Barang": x["nama"], "Nama Satuan": x["satuan"],
+             "Alasan": x["alasan"]}
+        r.update(x["nilai"])
+        rows.append(r)
+    return tulis_excel_umum(rows, headers, "Data Tidak Valid")
+
+
+def tulis_validasi_xlsx(baris_validasi: list) -> bytes:
+    headers = ["Status", "Nama Barang", "Kode Barang", "Stok Opname",
+               "Kuantitas Gudang", "Selisih (Kuantitas - Opname)"]
+    rows = [{"Status": x["status"], "Nama Barang": x["nama"],
+             "Kode Barang": x["kode"], "Stok Opname": x["stok_opname"],
+             "Kuantitas Gudang": x["kuantitas_gudang"],
+             "Selisih (Kuantitas - Opname)": x["selisih"]}
+            for x in baris_validasi]
+    return tulis_excel_umum(rows, headers, "Validasi Stok Opname")
 
 
 def gabung_tiga_sumber(stok_awal: dict, mutasi: dict, opname: dict):

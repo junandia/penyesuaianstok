@@ -21,6 +21,17 @@ masuk template.
 3. **Hasil** — ringkasan, tabel Minus/Plus yang bisa diedit, unduhan
    template dan laporan pengecekan.
 
+Format stok opname baru (Desember 2026) juga didukung: kolom
+`STOK OPNAME KARAMAT` dan `STOK OPNAME SDIT` dipilih salah satu,
+sekali hitung satu gudang, stok awal mengikuti kolom gudang yang sama,
+dan mutasi format lama dipakai total apa adanya. Filter kategori
+barang adalah multi-select dari kolom `Kategori Barang` file
+kuantitas per gudang setelah file itu di-upload. Nilai opname tidak
+wajar seperti barcode dikeluarkan dari hitungan dan dapat diunduh
+sebagai Excel data tidak valid terpisah. Menu **Validasi Stok
+Opname** membandingkan hasil opname satu gudang dengan kuantitas
+barang per gudang pada gudang yang sama.
+
 Pengaturan awal mengikuti hasil 27 Nov 2026: pencocokan antar file
 memakai nama persis (varian penulisan tidak digabung), stok opname
 kosong dikeluarkan dari penyesuaian, dan kolom Unit dikosongkan.
