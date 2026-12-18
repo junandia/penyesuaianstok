@@ -55,7 +55,11 @@ with st.sidebar:
                               "Gudang Kantin SD-EKRAF")
     gudang_tk = st.text_input("Gudang untuk selain SDIT",
                               "Gudang Utama Karamat-EKRAF")
-    gudang_satu = st.text_input("Nama satu gudang pilihan", gudang_sd)
+    # Hanya relevan untuk mode satu gudang; format SO baru menentukan
+    # gudangnya dari pilihan Karamat/SDIT, jadi field ini disembunyikan
+    # pada mode lain supaya tidak membingungkan.
+    gudang_satu = (st.text_input("Nama satu gudang pilihan", gudang_sd)
+                   if mode == MODE_SATU else gudang_sd)
     so_nol = st.toggle(
         "Stok opname kosong diperlakukan sebagai 0", value=False,
         help="Persis hasil 27 Nov: opname kosong dikeluarkan dari "
