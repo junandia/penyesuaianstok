@@ -26,6 +26,8 @@ TEMPLATE_HEADERS = [
     "Nomor Unik/Produksi", "Kuantitas Nomor Produksi", "Tanggal Kadaluarsa",
 ]
 
+VERSI_LOGIKA = "2026-12-18-format-baru"
+
 MODE_KODE_SDIT = "kode_sdit"  # Kode SDIT -> Kantin SD; selain itu -> Karamat
 MODE_HISTORIS = "historis"   # Minus: ikut jenjang; Plus: semua ke gudang SD
 MODE_JENJANG = "jenjang"     # Minus & Plus: ikut jenjang pada nama barang
