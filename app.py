@@ -135,7 +135,7 @@ if menu == "Validasi Stok Opname":
             key="validasi_gudang")
         sheet_v, kolom_v, _ = opsi_v[[o[2] for o in opsi_v].index(label_v)]
         gudang_v = gudang_dari_opsi_opname(label_v)
-        opname_v, tidak_valid_v = parse_opname_detail(
+        opname_v, tidak_valid_v, duplikat_v = parse_opname_detail(
             sheets_so_v, sheet_v, kolom_v, kategori_v)
         kuantitas_v = parse_stok_awal(
             sheets_kuantitas_v, kategori_v, gudang=gudang_v)
@@ -161,6 +161,21 @@ if menu == "Validasi Stok Opname":
           "Selisih (Kuantitas - Opname)": x["selisih"]}
          for x in baris_v],
         use_container_width=True)
+    if duplikat_v:
+        st.warning(
+            f"WARNING: {len(duplikat_v)} nama barang dobel di file "
+            "stok opname. Nilainya dijumlahkan, periksa apakah salah "
+            "satu baris sebenarnya barang/ukuran lain.")
+        st.dataframe(
+            [{"Nama Barang": x["nama"], "Jumlah Baris": x["jumlah"],
+              "Baris Excel": ", ".join(str(b["baris_excel"])
+                                       for b in x["baris"]),
+              "Nilai Opname": " | ".join(
+                  f"baris {b['baris_excel']}: " + ", ".join(
+                      f"{k}={v}" for k, v in b["nilai"].items())
+                  for b in x["baris"])}
+             for x in duplikat_v],
+            use_container_width=True)
     dv = st.columns(2)
     dv[0].download_button(
         "Hasil Validasi (.xlsx)", tulis_validasi_xlsx(baris_v),
@@ -244,7 +259,7 @@ if sumber_data.startswith("Mentahan"):
         # apa adanya (keputusan pemilik proses).
         mutasi = parse_mutasi(
             read_sheets_xml(file_mutasi.getvalue()), kategori)
-        opname, tidak_valid = parse_opname_detail(
+        opname, tidak_valid, duplikat = parse_opname_detail(
             sheets_so, sheet_so, kolom_so, kategori)
         if gudang_so and cara_hitung == "Total semua gudang":
             st.info("Menghitung total semua gudang: stok awal total "
@@ -270,6 +285,22 @@ if sumber_data.startswith("Mentahan"):
             f"{len(tidak_valid)} baris data opname tidak valid (nilai "
             "tidak wajar, diduga barcode hasil scan) dikeluarkan dari "
             "hitungan. Unduh Excel terpisahnya di bagian Unduh hasil.")
+    if duplikat:
+        st.warning(
+            f"WARNING: {len(duplikat)} nama barang dobel di file stok "
+            "opname. Nilainya dijumlahkan dalam hitungan, periksa "
+            "apakah salah satu baris sebenarnya barang/ukuran lain "
+            "sebelum mengunduh template.")
+        st.dataframe(
+            [{"Nama Barang": x["nama"], "Jumlah Baris": x["jumlah"],
+              "Baris Excel": ", ".join(str(b["baris_excel"])
+                                       for b in x["baris"]),
+              "Nilai Opname": " | ".join(
+                  f"baris {b['baris_excel']}: " + ", ".join(
+                      f"{k}={v}" for k, v in b["nilai"].items())
+                  for b in x["baris"])}
+             for x in duplikat],
+            use_container_width=True)
     baris_list, laporan_pencocokan = gabung_tiga_sumber(
         stok_awal, mutasi, opname, alias_ukuran=alias_ukuran)
     if laporan_pencocokan:

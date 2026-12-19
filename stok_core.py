@@ -511,11 +511,14 @@ BATAS_OPNAME_TIDAK_WAJAR = 1_000_000
 
 def parse_opname_detail(sheets: dict, sheet: str, kolom_so: int,
                         kategori=None):
-    """Parse opname + daftar data tidak valid (diduga barcode).
+    """Parse opname + data tidak valid + nama barang dobel.
 
     Nilai opname >= 1.000.000 dikeluarkan dari hitungan dan dilaporkan
     terpisah. Semua kolom opname di sheet diperiksa untuk data ngaco,
-    bukan hanya kolom gudang yang sedang dipilih.
+    bukan hanya kolom gudang yang sedang dipilih. Nama barang yang
+    muncul lebih dari sekali dilaporkan sebagai duplikat untuk
+    diperiksa; nilainya tetap dijumlahkan seperti sebelumnya.
+    Mengembalikan (peta, tidak_valid, duplikat).
     """
     table = sheets[sheet]
     hi, header = _cari_header(table, "nama barang", "stok opname")
@@ -527,6 +530,7 @@ def parse_opname_detail(sheets: dict, sheet: str, kolom_so: int,
                     if "hasil stok opname" in x or x in (
                         "stok opname karamat", "stok opname sdit")]
     peta, tidak_valid = {}, []
+    kemunculan = {}
     for ri, vals in table[hi + 1:]:
         nama = str(_sel(vals, nama_i) or "").strip()
         kode = str(_sel(vals, kode_i) or "").strip()
@@ -547,6 +551,11 @@ def parse_opname_detail(sheets: dict, sheet: str, kolom_so: int,
         if kat_i is not None and not _kategori_cocok(
                 _sel(vals, kat_i), kategori):
             continue
+        kemunculan.setdefault(nama.strip(), []).append(dict(
+            baris_excel=ri, kode=kode,
+            kategori=str(_sel(vals, kat_i) or "").strip(),
+            nilai={str(table[hi][1][i]).strip(): _sel(vals, i)
+                   for i in kolom_opname}))
         so = nilai.get(kolom_so)
         if so is not None and so >= BATAS_OPNAME_TIDAK_WAJAR:
             so = None  # dikeluarkan dari hitungan
@@ -560,7 +569,10 @@ def parse_opname_detail(sheets: dict, sheet: str, kolom_so: int,
             entri["kode"] = kode
         if so is not None:
             entri["so"] = (entri["so"] or 0.0) + so
-    return peta, tidak_valid
+    duplikat = [dict(nama=nama, jumlah=len(baris), baris=baris)
+                for nama, baris in sorted(kemunculan.items())
+                if len(baris) > 1]
+    return peta, tidak_valid, duplikat
 
 
 def parse_opname(sheets: dict, sheet: str, kolom_so: int,

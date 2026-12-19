@@ -329,13 +329,14 @@ def test_format_baru_multi_kategori_dan_validasi():
     opsi = opsi_kolom_opname(so)
     assert [gudang_dari_opsi_opname(o[2]) for o in opsi] == [
         "karamat", "sdit"]
-    opname, tidak_valid = parse_opname_detail(
+    opname, tidak_valid, duplikat = parse_opname_detail(
         so, opsi[0][0], opsi[0][1], ["Pustaka Ekraf", "Pustaka Ustadz"])
     assert opname["Buku Contoh A"]["so"] == 50
     assert len(tidak_valid) == 1
+    assert duplikat == []
     assert tidak_valid[0]["nama"] == "Makanan Contoh"
     # Barcode tidak masuk hitungan walau kategorinya dipilih.
-    opname_all, _ = parse_opname_detail(so, opsi[0][0], opsi[0][1], [])
+    opname_all, _, _ = parse_opname_detail(so, opsi[0][0], opsi[0][1], [])
     assert opname_all["Makanan Contoh"]["so"] is None
     from openpyxl import load_workbook
     wb = load_workbook(io.BytesIO(tulis_data_tidak_valid_xlsx(tidak_valid)))
@@ -371,6 +372,20 @@ def test_biaya_dari_kuantitas_stok_awal():
     peta = parse_biaya_kuantitas(sheets)
     assert peta["barang contoh"][0] == 30000
     assert "barang nol" not in peta
+
+
+def test_opname_nama_dobel_warning():
+    so = {"SO": [
+        (1, ["Kategori Barang", "Kode Barang", "Nama Barang",
+             "Nama Satuan", "STOK OPNAME KARAMAT", "STOK OPNAME SDIT"]),
+        (2, ["Seragam", "K-XL", "Kerudung XL", "pcs", "2", "2"]),
+        (3, ["Seragam", "K-XL", "Kerudung XL", "pcs", "0", "0"]),
+    ]}
+    opname, _tidak_valid, duplikat = parse_opname_detail(so, "SO", 4, [])
+    assert opname["Kerudung XL"]["so"] == 2  # tetap dijumlahkan
+    assert len(duplikat) == 1
+    assert duplikat[0]["nama"] == "Kerudung XL"
+    assert [b["baris_excel"] for b in duplikat[0]["baris"]] == [2, 3]
 
 
 if __name__ == "__main__":
