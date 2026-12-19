@@ -348,6 +348,17 @@ def test_format_baru_multi_kategori_dan_validasi():
     assert wb2["Validasi Stok Opname"].max_row == 3
 
 
+def test_alias_ukuran_opsional():
+    stok = {"Kerudung - M": dict(nama="Kerudung - M",
+                                 varian={"Kerudung - M"}, kode="K-M", qty=10)}
+    opname = {"Kerudung M": dict(nama="Kerudung M", varian={"Kerudung M"},
+                                 kode="K-M", so=10)}
+    baris, _ = gabung_tiga_sumber(stok, {}, opname)
+    assert len(baris) == 2  # default nama persis, tidak digabung
+    baris, _ = gabung_tiga_sumber(stok, {}, opname, alias_ukuran=True)
+    assert len(baris) == 1 and baris[0].selisih(False) == 0
+
+
 if __name__ == "__main__":
     gagal = 0
     for nama, fn in sorted(globals().items()):

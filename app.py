@@ -83,6 +83,12 @@ with st.sidebar:
             ("harga", "template_sebelumnya"),
     }[prioritas_label]
     gabungan = st.toggle("Juga buat file gabungan Minus+Plus", value=True)
+    alias_ukuran = st.toggle(
+        "Samakan nama pola ' - ukuran' (mis. Kerudung - M = Kerudung M)",
+        value=False,
+        help="Hanya pola tanda hubung sebelum ukuran S/M/L/XL/XXL/XXXL "
+             "di akhir nama. Matikan untuk pencocokan nama persis "
+             "seperti hasil 27 Nov.")
 
 pengaturan = Pengaturan(mode_gudang=mode, gudang_sd=gudang_sd,
                         gudang_tk=gudang_tk, gudang_satu=gudang_satu,
@@ -265,7 +271,7 @@ if sumber_data.startswith("Mentahan"):
             "tidak wajar, diduga barcode hasil scan) dikeluarkan dari "
             "hitungan. Unduh Excel terpisahnya di bagian Unduh hasil.")
     baris_list, laporan_pencocokan = gabung_tiga_sumber(
-        stok_awal, mutasi, opname)
+        stok_awal, mutasi, opname, alias_ukuran=alias_ukuran)
     if laporan_pencocokan:
         perlu_konfirmasi = True
         st.warning(

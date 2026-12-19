@@ -625,7 +625,38 @@ def tulis_validasi_xlsx(baris_validasi: list) -> bytes:
     return tulis_excel_umum(rows, headers, "Validasi Stok Opname")
 
 
-def gabung_tiga_sumber(stok_awal: dict, mutasi: dict, opname: dict):
+def _kunci_alias_ukuran(nama: str) -> str:
+    """Samakan pola ' - UKURAN' di akhir nama menjadi ' UKURAN'.
+
+    Khusus ukuran S/M/L/XL/XXL/XXXL, misalnya 'Kerudung - M' dan
+    'Kerudung M'. Pola lain tidak diubah.
+    """
+    return re.sub(r"\s+-\s*(XXXL|XXL|XL|S|M|L)$", r" \1",
+                   nama.strip(), flags=re.IGNORECASE)
+
+
+def _gabung_peta_alias(peta: dict) -> dict:
+    hasil = {}
+    for kunci, entri in peta.items():
+        alias = _kunci_alias_ukuran(kunci)
+        if alias not in hasil:
+            hasil[alias] = dict(entri)
+            hasil[alias]["varian"] = set(entri["varian"])
+            continue
+        gab = hasil[alias]
+        gab["varian"].update(entri["varian"])
+        if entri["kode"] and not gab["kode"]:
+            gab["kode"] = entri["kode"]
+        for field in ("qty", "masuk", "keluar"):
+            if field in entri:
+                gab[field] = gab.get(field, 0.0) + entri[field]
+        if entri.get("so") is not None:
+            gab["so"] = (gab.get("so") or 0.0) + entri["so"]
+    return hasil
+
+
+def gabung_tiga_sumber(stok_awal: dict, mutasi: dict, opname: dict,
+                       alias_ukuran: bool = False):
     """Gabungkan tiga sumber berdasarkan nama persis.
 
     Varian penulisan tidak digabung (persis hasil 27 Nov 2026); barang
@@ -633,6 +664,10 @@ def gabung_tiga_sumber(stok_awal: dict, mutasi: dict, opname: dict):
     pasangannya masuk laporan konfirmasi. Nama/kode tampilan diambil
     dari stok awal (ekspor Accurate) bila ada, lalu mutasi, lalu opname.
     """
+    if alias_ukuran:
+        stok_awal = _gabung_peta_alias(stok_awal)
+        mutasi = _gabung_peta_alias(mutasi)
+        opname = _gabung_peta_alias(opname)
     grup_normal = {}
     for sumber in (stok_awal, mutasi, opname):
         for kunci in sumber:
