@@ -219,14 +219,32 @@ if sumber_data.startswith("Mentahan"):
             [o[2] for o in opsi], index=len(opsi) - 1)
         sheet_so, kolom_so, _ = opsi[[o[2] for o in opsi].index(label_so)]
         gudang_so = gudang_dari_opsi_opname(label_so)
-        stok_awal = parse_stok_awal(sheets_stok, kategori, gudang=gudang_so)
+        cara_hitung = "Per gudang"
+        if gudang_so:
+            cara_hitung = st.radio(
+                "Cara hitung format baru",
+                ["Per gudang", "Total semua gudang"],
+                horizontal=True,
+                help="Per gudang: stok awal hanya dari gudang yang "
+                     "dipilih. Total semua gudang: stok awal total "
+                     "semua gudang dibandingkan kolom opname terpilih, "
+                     "seperti file Konversi/Query Desember. Pilih Total "
+                     "bila kolom opname itu sebenarnya total stok, "
+                     "bukan stok satu gudang saja.")
+        stok_awal = parse_stok_awal(
+            sheets_stok, kategori,
+            gudang=gudang_so if cara_hitung == "Per gudang" else None)
         # Mutasi format lama tercampur tanpa kolom gudang: dipakai total
         # apa adanya (keputusan pemilik proses).
         mutasi = parse_mutasi(
             read_sheets_xml(file_mutasi.getvalue()), kategori)
         opname, tidak_valid = parse_opname_detail(
             sheets_so, sheet_so, kolom_so, kategori)
-        if gudang_so == "karamat":
+        if gudang_so and cara_hitung == "Total semua gudang":
+            st.info("Menghitung total semua gudang: stok awal total "
+                    "dibandingkan kolom opname terpilih, mutasi dipakai "
+                    "total, dan gudang hasil mengikuti aturan kode SDIT.")
+        elif gudang_so == "karamat":
             pengaturan.mode_gudang = MODE_SATU
             pengaturan.gudang_satu = gudang_tk
             st.info("Menghitung gudang Karamat saja: stok awal dari kolom "
