@@ -912,8 +912,13 @@ def tulis_template_xlsx(rows: list) -> bytes:
     return buf.getvalue()
 
 
-def laporan_cek(hasil: dict, p: Pengaturan) -> str:
-    """Laporan pengecekan teks (Markdown) untuk diunduh/dibaca."""
+def laporan_cek(hasil: dict, p: Pengaturan, duplikat=None) -> str:
+    """Laporan pengecekan teks (Markdown) untuk diunduh/dibaca.
+
+    `duplikat` (dari parse_opname_detail) ikut ditulis sebagai WARNING
+    supaya peringatan nama barang dobel tidak hilang saat laporan
+    diunduh, bukan hanya tampil di layar aplikasi.
+    """
     garis = ["# Laporan Pengecekan Penyesuaian Stok", "",
              f"- Total barang dianalisis: {hasil['total']}",
              f"- Selisih 0 (tidak masuk template): {len(hasil['nol'])}",
@@ -937,6 +942,18 @@ def laporan_cek(hasil: dict, p: Pengaturan) -> str:
                          f"({b.sumber_biaya or 'kosong'})"
                          + (f" | PERINGATAN: {'; '.join(b.peringatan)}"
                             if b.peringatan else ""))
+        garis.append("")
+    if duplikat:
+        garis.append("## WARNING nama barang dobel di file stok opname")
+        garis.append("Nilainya dijumlahkan dalam hitungan. Periksa "
+                     "apakah salah satu baris sebenarnya barang/ukuran "
+                     "lain sebelum mengimpor template.")
+        for x in duplikat:
+            rincian = "; ".join(
+                f"baris {b['baris_excel']}: " + ", ".join(
+                    f"{k}={v}" for k, v in b["nilai"].items())
+                for b in x["baris"])
+            garis.append(f"- {x['nama']} ({x['jumlah']} baris) | {rincian}")
         garis.append("")
     if hasil["nama_mirip"]:
         garis.append("## Nama mirip (saran saja, tidak digabung otomatis)")

@@ -386,6 +386,14 @@ def test_opname_nama_dobel_warning():
     assert len(duplikat) == 1
     assert duplikat[0]["nama"] == "Kerudung XL"
     assert [b["baris_excel"] for b in duplikat[0]["baris"]] == [2, 3]
+    # Warning dobel juga harus masuk laporan pengecekan unduhan.
+    hasil = {"total": 1, "nol": [], "minus": [], "plus": [],
+             "dilewati": [], "qty_minus": 0, "qty_plus": 0,
+             "nama_mirip": []}
+    laporan = laporan_cek(hasil, Pengaturan(), duplikat)
+    assert "WARNING nama barang dobel" in laporan
+    assert "Kerudung XL (2 baris)" in laporan
+    assert "baris 2" in laporan and "baris 3" in laporan
 
 
 if __name__ == "__main__":

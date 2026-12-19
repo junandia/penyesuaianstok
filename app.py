@@ -196,6 +196,7 @@ sumber_data = st.radio(
     horizontal=True)
 kategori = ["Seragam"]
 tidak_valid = []
+duplikat_opname = []
 laporan_pencocokan = []
 perlu_konfirmasi = False
 
@@ -259,7 +260,7 @@ if sumber_data.startswith("Mentahan"):
         # apa adanya (keputusan pemilik proses).
         mutasi = parse_mutasi(
             read_sheets_xml(file_mutasi.getvalue()), kategori)
-        opname, tidak_valid, duplikat = parse_opname_detail(
+        opname, tidak_valid, duplikat_opname = parse_opname_detail(
             sheets_so, sheet_so, kolom_so, kategori)
         if gudang_so and cara_hitung == "Total semua gudang":
             st.info("Menghitung total semua gudang: stok awal total "
@@ -285,9 +286,10 @@ if sumber_data.startswith("Mentahan"):
             f"{len(tidak_valid)} baris data opname tidak valid (nilai "
             "tidak wajar, diduga barcode hasil scan) dikeluarkan dari "
             "hitungan. Unduh Excel terpisahnya di bagian Unduh hasil.")
-    if duplikat:
+    if duplikat_opname:
+        perlu_konfirmasi = True
         st.warning(
-            f"WARNING: {len(duplikat)} nama barang dobel di file stok "
+            f"WARNING: {len(duplikat_opname)} nama barang dobel di file stok "
             "opname. Nilainya dijumlahkan dalam hitungan, periksa "
             "apakah salah satu baris sebenarnya barang/ukuran lain "
             "sebelum mengunduh template.")
@@ -299,7 +301,7 @@ if sumber_data.startswith("Mentahan"):
                   f"baris {b['baris_excel']}: " + ", ".join(
                       f"{k}={v}" for k, v in b["nilai"].items())
                   for b in x["baris"])}
-             for x in duplikat],
+             for x in duplikat_opname],
             use_container_width=True)
     baris_list, laporan_pencocokan = gabung_tiga_sumber(
         stok_awal, mutasi, opname, alias_ukuran=alias_ukuran)
@@ -483,10 +485,15 @@ rows_plus = tabel_edit(hasil["plus"], "Plus (Penambahan)")
 st.subheader("Unduh hasil")
 konfirmasi = True
 if perlu_konfirmasi:
+    alasan = []
+    if laporan_pencocokan:
+        alasan.append("daftar pencocokan nama")
+    if duplikat_opname:
+        alasan.append("WARNING nama barang dobel di file stok opname "
+                      "(nilainya dijumlahkan)")
     konfirmasi = st.checkbox(
-        "Saya sudah memeriksa daftar pencocokan nama di atas dan "
-        "menyetujui barang yang namanya berbeda penulisan atau tidak "
-        "ketemu pasangannya tetap ikut dihitung "
+        "Saya sudah memeriksa " + " dan ".join(alasan) + " di atas dan "
+        "menyetujui hasil hitungannya tetap dipakai "
         "(baris yang tidak seharusnya ikut sudah saya hapus dari tabel).")
     if not konfirmasi:
         st.info("Centang konfirmasi di atas untuk mengaktifkan unduhan.")
@@ -508,7 +515,7 @@ if gabungan:
                          "application/vnd.openxmlformats-officedocument."
                          "spreadsheetml.sheet", disabled=not konfirmasi)
 d[3].download_button("Laporan pengecekan (.md)",
-                     laporan_cek(hasil, pengaturan).encode("utf-8"),
+                     laporan_cek(hasil, pengaturan, duplikat_opname).encode("utf-8"),
                      "laporan-pengecekan.md", "text/markdown")
 if tidak_valid:
     d[4].download_button(
