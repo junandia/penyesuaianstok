@@ -46,7 +46,7 @@ class Pengaturan:
     # Kode kosong diisi nama barang persis (pola template historis).
     kode_kosong_isi_nama: bool = True
     # Urutan prioritas sumber biaya satuan, dari yang didahulukan.
-    prioritas_biaya: tuple = ("harga", "template_sebelumnya")  # default: Harga di Faktur pembelian
+    prioritas_biaya: tuple = ("harga", "kuantitas", "template_sebelumnya")
     kata_sd: tuple = ("SDIT", "SD ")
     kata_tk: tuple = ("TKIT", "TAUD", "TK ")
 
@@ -292,6 +292,35 @@ def parse_sumber_biaya(sheets: dict) -> dict:
                                     (biaya, nama_asli))
             break
     return peta
+
+
+def parse_biaya_kuantitas(sheets: dict) -> dict:
+    """Biaya satuan dari file Kuantitas Barang per Gudang yang sudah
+    di-upload sebagai stok awal: Total Biaya / Kuantitas pada kolom
+    Total Nama Gudang. Ini menggantikan Query harga terpisah.
+    Mengembalikan {nama ternormalisasi: (biaya, nama asli)}.
+    """
+    for _name, table in sheets.items():
+        hi, header = _cari_header(table, "nama barang", "total nama gudang")
+        if hi is None:
+            continue
+        nama_i = _kolom(header, "nama barang")
+        total_i = _kolom(header, "total nama gudang")
+        mulai = hi + 1
+        if mulai < len(table) and any(
+                "kuantitas" in _norm_header(x) for x in table[mulai][1]):
+            mulai += 1
+        peta = {}
+        for _ri, vals in table[mulai:]:
+            nama = str(_sel(vals, nama_i) or "").strip()
+            qty = _num(_sel(vals, total_i))
+            total_biaya = _num(_sel(vals, total_i + 1))
+            if nama and qty and total_biaya is not None and qty > 0:
+                peta.setdefault(normalisasi_nama(nama),
+                                (total_biaya / qty, nama))
+        if peta:
+            return peta
+    return {}
 
 
 def gabung_sumber_biaya(daftar_sheets: list) -> dict:

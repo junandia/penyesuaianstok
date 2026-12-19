@@ -10,7 +10,7 @@ from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        daftar_kategori, gabung_tiga_sumber,
                        gabung_sumber_biaya, gudang_dari_opsi_opname,
                        laporan_cek, lengkapkan_baris_template,
-                       opsi_kolom_opname, parse_master, parse_mutasi,
+                       opsi_kolom_opname, parse_biaya_kuantitas, parse_master, parse_mutasi,
                        parse_opname_detail, parse_sheet_query,
                        parse_stok_awal, parse_sumber_biaya, proses,
                        read_sheets_xml, sheet_kandidat, terapkan_master,
@@ -71,16 +71,16 @@ with st.sidebar:
              "Kode >30 karakter hanya diberi peringatan, tidak dipotong.")
     prioritas_label = st.radio(
         "Prioritas biaya satuan",
-        ["Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya",
-         "Template sebelumnya dulu, lalu harga faktur",
+        ["Harga faktur, lalu biaya kuantitas stok awal, lalu template sebelumnya",
+         "Template sebelumnya dulu, lalu harga faktur dan kuantitas",
          "Template sebelumnya saja (persis hasil 27 Nov)"])
     prioritas = {
         "Template sebelumnya saja (persis hasil 27 Nov)":
             ("template_sebelumnya",),
-        "Template sebelumnya dulu, lalu harga faktur":
-            ("template_sebelumnya", "harga"),
-        "Harga faktur (Sum of Rata Rata) dulu, lalu template sebelumnya":
-            ("harga", "template_sebelumnya"),
+        "Template sebelumnya dulu, lalu harga faktur dan kuantitas":
+            ("template_sebelumnya", "harga", "kuantitas"),
+        "Harga faktur, lalu biaya kuantitas stok awal, lalu template sebelumnya":
+            ("harga", "kuantitas", "template_sebelumnya"),
     }[prioritas_label]
     gabungan = st.toggle("Juga buat file gabungan Minus+Plus", value=True)
     alias_ukuran = st.toggle(
@@ -381,6 +381,10 @@ if file_referensi:
                    "semua barang yang ketemu pasangannya.")
 
 sumber_biaya = {}
+if sumber_data.startswith("Mentahan"):
+    # Biaya satuan cadangan otomatis dari Total Biaya/Kuantitas file
+    # stok awal yang sudah di-upload, tanpa file Query harga terpisah.
+    sumber_biaya["kuantitas"] = parse_biaya_kuantitas(sheets_stok)
 if file_harga:
     sumber_biaya["harga"] = parse_sumber_biaya(
         read_sheets_xml(file_harga.getvalue()))

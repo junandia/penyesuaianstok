@@ -16,7 +16,8 @@ from stok_core import (MODE_HISTORIS, MODE_JENJANG, MODE_KODE_SDIT,
                        gabung_sumber_biaya, gabung_tiga_sumber, laporan_cek,
                        lengkapkan_baris_template, normalisasi_nama,
                        daftar_kategori, gudang_dari_opsi_opname,
-                       opsi_kolom_opname, parse_master, parse_mutasi,
+                       opsi_kolom_opname, parse_biaya_kuantitas, parse_master,
+                       parse_mutasi,
                        parse_opname, parse_opname_detail, parse_sheet_query,
                        parse_stok_awal, parse_sumber_biaya, proses,
                        read_sheets_xml, sheet_kandidat, terapkan_master,
@@ -357,6 +358,19 @@ def test_alias_ukuran_opsional():
     assert len(baris) == 2  # default nama persis, tidak digabung
     baris, _ = gabung_tiga_sumber(stok, {}, opname, alias_ukuran=True)
     assert len(baris) == 1 and baris[0].selisih(False) == 0
+
+
+def test_biaya_dari_kuantitas_stok_awal():
+    sheets = {"K": [
+        (1, ["Nama Barang", "Kode Barang", "Kategori Barang",
+             "Total Nama Gudang", ""]),
+        (2, ["", "", "", "Kuantitas", "Total Biaya"]),
+        (3, ["Barang Contoh", "K1", "Seragam", "4", "120000"]),
+        (4, ["Barang Nol", "K2", "Seragam", "0", "0"]),
+    ]}
+    peta = parse_biaya_kuantitas(sheets)
+    assert peta["barang contoh"][0] == 30000
+    assert "barang nol" not in peta
 
 
 if __name__ == "__main__":
